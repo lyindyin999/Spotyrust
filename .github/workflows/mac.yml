@@ -1,0 +1,18 @@
+name: spotyrust macOS
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup default stable
+      - run: APP_ONLY=0 bash Build.command
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spotyrust-macOS
+          path: dist/macos/*.dmg
+          if-no-files-found: error
