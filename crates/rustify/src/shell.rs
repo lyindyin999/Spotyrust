@@ -291,6 +291,11 @@ impl Desk {
         css::apply_to_context(ctx, ACCENT);
         self.backdrop(ctx, g);
         self.layout(ctx);
+        if !self.extra.plain {
+            if let Some(track) = self.audio.now_playing.as_ref() {
+                self.art.ensure_wallpaper(ctx, &self.jobs, &track.art);
+            }
+        }
         self.overlays(ctx, show_news);
         #[cfg(feature = "lab")]
         self.tuner(ctx);

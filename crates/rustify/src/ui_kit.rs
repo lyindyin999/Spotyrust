@@ -969,6 +969,7 @@ pub struct Art {
     /// When, and whether the server said that there is no such picture.
     failed: HashMap<String, (f64, bool)>,
     wall: Option<ImageId>,
+    wall_light: f32,
     previous: Option<ImageId>,
     since: f64,
 }
@@ -1144,20 +1145,36 @@ impl Art {
         self.trim(ctx);
         ctx.request_repaint()
     }
+    // Run after layout so a visible cover request always takes priority.
+    pub fn ensure_wallpaper(&mut self, ctx: &Context, jobs: &Jobs, art: &ImageSet) {
+        if urls(art).any(|url| self.images.contains_key(url.as_ref()) || self.pending.contains(url.as_ref())) {
+            return;
+        }
+        if let Some(url) = art.pick(80) {
+            self.request(ctx, jobs, url);
+        }
+    }
+
     /// `light` is the brightest the picture may get behind text, from 0 to 255.
     pub fn wallpaper(&mut self, ctx: &mut Context, art: Option<&ImageSet>, g: ImageId, color: u32, light: f32) {
         let id = art.and_then(|art| {
             urls(art).find_map(|u| {
                 self.images.get_mut(&*u).map(|e| {
                     e.seen = ctx.frame;
-                    e.blur
+                    (e.blur, e.light)
                 })
             })
         });
-        let next = if art.is_none() {
-            None
-        } else {
-            id.or(self.wall)
+        let next = match id {
+            Some((image, light)) => {
+                self.wall_light = light;
+                Some(image)
+            }
+            None if art.is_some() => self.wall,
+            None => {
+                self.wall_light = 0.;
+                None
+            }
         };
         if next != self.wall {
             self.previous = self.wall;
@@ -1223,7 +1240,7 @@ impl Art {
                 );
                 drop(p);
                 // Bright covers get a second veil, as strong as grey text needs, that moves with the crossfade.
-                let bright = self.images.values().filter(|e| Some(e.blur) == self.wall).map(|e| e.light).fold(0., f32::max);
+                let bright = self.wall_light;
                 let bright = ctx.animate(Id::new("wall-light"), bright, Tuning::SMOOTH);
                 let veil = |kept: f32| {
                     Color::hex(0x080714)
