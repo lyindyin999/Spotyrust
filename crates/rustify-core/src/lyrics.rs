@@ -5,21 +5,7 @@ use crate::error::SpotifyError;
 use rustify_proto::endpoints::SPCLIENT_BASE;
 use serde_json::Value;
 
-#[derive(Clone, Debug, Default)]
-pub struct LyricLine {
-    pub start_ms: u64,
-    pub end_ms: Option<u64>,
-    pub words: String,
-    pub syllables: Vec<Syllable>,
-}
-
-#[derive(Clone, Debug)]
-pub struct Syllable {
-    /// Byte offset in LyricLine::words, matching the text shaper.
-    pub start: usize,
-    pub start_ms: u64,
-    pub end_ms: Option<u64>,
-}
+pub use spotyrust_lyrics::{LyricLine, Lyrics, Syllable};
 
 fn number(value: &Value) -> Option<u64> {
     value.as_u64().or_else(|| value.as_str()?.parse().ok())
@@ -60,16 +46,6 @@ fn parse_syllables(
         last = start_ms;
     }
     chars.as_str().trim().is_empty().then_some(cues)
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct Lyrics {
-    pub sync_type: String,
-    pub lines: Vec<LyricLine>,
-    pub provider: Option<String>,
-    pub provider_display_name: Option<String>,
-    pub language: Option<String>,
-    pub is_rtl: bool,
 }
 
 pub fn parse_lyrics(v: &Value) -> Option<Lyrics> {

@@ -3178,6 +3178,7 @@ dependencies = [
  "rustify-player",
  "serde",
  "serde_json",
+ "spotyrust-lyrics",
  "tokio",
  "tokio-tungstenite",
  "uuid",
@@ -3225,6 +3226,7 @@ dependencies = [
  "security-framework",
  "serde",
  "serde_json",
+ "spotyrust-lyrics",
  "tempfile",
  "tokio",
  "windows-sys 0.61.2",
@@ -3620,6 +3622,10 @@ checksum = "d9571ea910ebd84c86af4b3ed27f9dbdc6ad06f17c5f96146b2b671e2976744f"
 dependencies = [
  "bitflags 2.13.2",
 ]
+
+[[package]]
+name = "spotyrust-lyrics"
+version = "0.1.8"
 
 [[package]]
 name = "stable_deref_trait"

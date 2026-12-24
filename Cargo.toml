@@ -7,6 +7,7 @@ members = [
     "crates/rustify-player",
     "crates/rustify-cli",
     "crates/rustify",
+    "crates/spotyrust-lyrics",
 ]
 
 [workspace.package]

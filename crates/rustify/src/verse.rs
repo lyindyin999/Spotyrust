@@ -4,54 +4,7 @@ use playback::active_line;
 use rust_glass::widgets::scroll::{scroll_to, set_scroll_offset};
 use std::rc::Rc;
 
-pub(super) fn interval(l: &lyrics::Lyrics, n: usize, duration: u64) -> u64 {
-    let x = &l.lines[n];
-    let next = l.lines.get(n + 1).map(|p| p.start_ms).unwrap_or(duration);
-    x.end_ms
-        .filter(|ms| *ms > x.start_ms)
-        .unwrap_or(next)
-        .min(next)
-        .saturating_sub(x.start_ms)
-        .max(1)
-}
-/// Provide the active cue to the painter, which sweeps across its shaped width.
-pub(super) fn fill_at(line: &lyrics::LyricLine, now: u64, length: u64) -> impl Fn(usize) -> (f32, f32) {
-    let end = line.start_ms.saturating_add(length);
-    let cues = &line.syllables;
-    let n = cues.partition_point(|cue| cue.start_ms <= now);
-    let timed = cues.last().is_some_and(|c| c.start_ms < end);
-    let (start, stop, from, until) = if !timed {
-        (0, usize::MAX, line.start_ms, end)
-    } else if n == 0 {
-        (0, usize::MAX, line.start_ms, line.start_ms)
-    } else {
-        let cue = &cues[n - 1];
-        let next = cues.get(n);
-        let limit = next.map_or(end, |s| s.start_ms);
-        (
-            cue.start,
-            next.map_or(usize::MAX, |s| s.start),
-            cue.start_ms,
-            cue.end_ms.unwrap_or(limit).min(limit),
-        )
-    };
-    let duration = until.saturating_sub(from);
-    // Use playback time directly so pausing and seeking preserve the edge.
-    let fraction = if duration == 0 {
-        0.
-    } else {
-        (now.saturating_sub(from) as f32 / duration as f32).min(1.)
-    };
-    move |byte| {
-        if byte < start {
-            (1., 0.)
-        } else if byte >= stop {
-            (0., 0.)
-        } else {
-            (fraction, 0.)
-        }
-    }
-}
+pub(super) use spotyrust_lyrics::{fill_at, interval};
 
 // Use the playback clock so the wave freezes on pause and follows seeks.
 fn wave(ms: u64, index: u64) -> f32 {
@@ -309,65 +262,6 @@ impl Desk {
         });
     }
 }
-#[test]
-fn interval_uses_server_end_and_bounds() {
-    let mut l = lyrics::Lyrics::default();
-    for start_ms in [0, 900, 2300] {
-        l.lines.push(lyrics::LyricLine {
-            start_ms,
-            ..Default::default()
-        })
-    }
-    l.lines[0].end_ms = Some(500);
-    assert_eq!(interval(&l, 0, 5000), 500);
-    assert_eq!(interval(&l, 1, 5000), 1400);
-    assert_eq!(interval(&l, 2, 5000), 2700);
-}
-
-#[test]
-fn line_only_cue_tracks_the_full_interval() {
-    let line = lyrics::LyricLine {
-        start_ms: 100,
-        words: "Air".into(),
-        ..Default::default()
-    };
-    assert_eq!(fill_at(&line, 100, 1000)(1), (0., 0.));
-    let middle = fill_at(&line, 550, 1000);
-    assert!((0.4..0.6).contains(&middle(0).0));
-    assert_eq!(middle(0).1, 0.);
-    assert_eq!(middle(0), middle(2));
-    assert_eq!(fill_at(&line, 1100, 1000)(0), (1., 0.));
-}
-
-#[test]
-fn timed_clusters_respect_gaps_seeks_and_utf8() {
-    let line = lyrics::LyricLine {
-        start_ms: 100,
-        words: "муза".into(),
-        syllables: vec![
-            lyrics::Syllable {
-                start: 0,
-                start_ms: 180,
-                end_ms: Some(350),
-            },
-            lyrics::Syllable {
-                start: "му".len(),
-                start_ms: 480,
-                end_ms: None,
-            },
-        ],
-        ..Default::default()
-    };
-    let late = fill_at(&line, 680, 900);
-    assert_eq!(late(0), (1., 0.));
-    assert!(late(4).0 > 0. && late(4).0 < 1.);
-    assert_eq!(late(4).1, 0.);
-    let gap = fill_at(&line, 400, 900);
-    assert_eq!(gap(2), (1., 0.));
-    assert_eq!(gap(4), (0., 0.));
-    assert_eq!(fill_at(&line, 115, 900)(0), (0., 0.));
-}
-
 #[test]
 #[ignore = "requires a graphics adapter"]
 fn render_lyric_progress() {

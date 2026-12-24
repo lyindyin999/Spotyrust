@@ -170,12 +170,7 @@ fn displayed_progress(position_ms: u64, duration_ms: u64, seek: Option<f32>) -> 
     let ms = position_ms / 125 * 125;
     (ms as f32 / duration_ms.max(1) as f32).clamp(0., 1.)
 }
-pub fn active_line(l: &lyrics::Lyrics, ms: u64) -> Option<usize> {
-    if l.sync_type == "UNSYNCED" {
-        return None;
-    }
-    l.lines.partition_point(|x| x.start_ms <= ms).checked_sub(1)
-}
+pub use spotyrust_lyrics::active_line;
 impl Desk {
     pub fn progress(&mut self, ui: &mut Ui, a: Rect) {
         let duration = self.audio.duration_ms.max(1);
