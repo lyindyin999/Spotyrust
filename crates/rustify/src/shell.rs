@@ -256,31 +256,32 @@ impl Desk {
             .as_ref()
             .and_then(|t| t.color.or_else(|| self.art.color(&t.art)));
         let hint = p.as_deref().and_then(Page::color);
-        let wall = self
+        let track_wall = self
             .audio
             .now_playing
             .as_ref()
             .map(|t| &t.art)
-            .filter(|a| !a.sources.is_empty())
-            .or_else(|| match p.as_deref() {
-                Some(Page::Home(h)) => h
-                    .sections
-                    .iter()
-                    .flat_map(|s| &s.cards)
-                    .find(|c| !c.art.sources.is_empty())
-                    .map(|c| &c.art),
-                Some(Page::Artist(a)) => Some(&a.art),
-                Some(Page::Album(a)) => Some(&a.art),
-                Some(Page::List(a)) => Some(&a.art),
-                Some(Page::User(p)) if !p.image.sources.is_empty() => Some(&p.image),
-                _ => None,
-            });
+            .filter(|a| !a.sources.is_empty());
+        let wall = track_wall.or_else(|| match p.as_deref() {
+            Some(Page::Home(h)) => h
+                .sections
+                .iter()
+                .flat_map(|s| &s.cards)
+                .find(|c| !c.art.sources.is_empty())
+                .map(|c| &c.art),
+            Some(Page::Artist(a)) => Some(&a.art),
+            Some(Page::Album(a)) => Some(&a.art),
+            Some(Page::List(a)) => Some(&a.art),
+            Some(Page::User(p)) if !p.image.sources.is_empty() => Some(&p.image),
+            _ => None,
+        });
         self.art.wallpaper(
             ctx,
             wall.filter(|_| !self.extra.plain),
             g,
-            hint.or(color).unwrap_or(0x9a60ac),
+            color.or(hint).unwrap_or(0x9a60ac),
             self.look.light,
+            track_wall.is_some() && !self.extra.plain,
         );
     }
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {

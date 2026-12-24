@@ -985,6 +985,25 @@ fn url_hash(url: &str) -> u64 {
 fn urls(art: &ImageSet) -> impl Iterator<Item = Cow<'_, str>> {
     art.sources.iter().map(|s| Cow::Borrowed(s.url.as_str())).chain(art.best_url().map(Cow::Owned))
 }
+// The bundled theme uses opaque fallback colors. Once playback artwork
+// is available those colors should sit underneath it, not hide it.
+fn wallpaper_alpha(explicit: Option<f32>, solid_bg: bool, track: bool) -> f32 {
+    match explicit {
+        Some(opacity) => opacity.clamp(0., 1.),
+        None if solid_bg && !track => 0.,
+        None => 1.,
+    }
+}
+
+#[test]
+fn playback_art_survives_opaque_theme_and_respects_user_opacity() {
+    assert_eq!(wallpaper_alpha(None, true, true), 1.);
+    assert_eq!(wallpaper_alpha(None, true, false), 0.);
+    assert_eq!(wallpaper_alpha(None, false, true), 1.);
+    assert_eq!(wallpaper_alpha(Some(0.), true, true), 0.);
+    assert_eq!(wallpaper_alpha(Some(0.35), true, true), 0.35);
+}
+
 impl Art {
     /// The file for a cover whose longer side is `side` points.
     fn source(&self, art: &ImageSet, side: f32, ppp: f32, quality: ArtworkQuality, now: f64) -> Option<String> {
@@ -1156,7 +1175,7 @@ impl Art {
     }
 
     /// `light` is the brightest the picture may get behind text, from 0 to 255.
-    pub fn wallpaper(&mut self, ctx: &mut Context, art: Option<&ImageSet>, g: ImageId, color: u32, light: f32) {
+    pub fn wallpaper(&mut self, ctx: &mut Context, art: Option<&ImageSet>, g: ImageId, color: u32, light: f32, track: bool) {
         let id = art.and_then(|art| {
             urls(art).find_map(|u| {
                 self.images.get_mut(&*u).map(|e| {
@@ -1195,11 +1214,7 @@ impl Art {
         let solid_custom_bg = theme.has_custom_bg()
             && theme.bg_top.map_or(true, |c| c.a >= 0.99)
             && theme.bg_bottom.map_or(true, |c| c.a >= 0.99);
-        let wall_alpha = match theme.wallpaper_opacity {
-            Some(op) => op.clamp(0., 1.),
-            None if solid_custom_bg => 0.,
-            None => 1.,
-        };
+        let wall_alpha = wallpaper_alpha(theme.wallpaper_opacity, solid_custom_bg, track);
         if theme.has_custom_bg()
             || self.wall.is_none()
             || (self.previous.is_none() && t < 1.)
