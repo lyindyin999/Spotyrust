@@ -709,7 +709,7 @@ fn remote_lyrics_route(uri: &str) -> Option<Route> {
 /// Shared normal/local/remote adapter renderer. A remote command is emitted
 /// only from an enabled widget; the adapter rechecks the current restrictions.
 pub fn draw(
-    ctx: &mut Context, glow: ImageId, snapshot: &Snapshot,
+    ctx: &mut Context, _glow: ImageId, snapshot: &Snapshot,
     artwork: impl FnOnce(&mut Ui, Rect),
 ) -> Option<MiniAction> {
     use rustify_player::{AbRepeatAction,MIN_AB_GAP_MS};
@@ -717,9 +717,7 @@ pub fn draw(
     let a=ctx.screen;
     let compact=if snapshot.lyrics.open {rect(a.left(),a.top(),a.width(),LYRICS_HEADER_H.min(a.height()))} else {a};
     let l=layout(compact);
-    // The regular Rustify palette, custom CSS and device-local Glass
-    // settings now feed the mini player exactly as they do the main shell.
-    background_bleed(ctx,glow,0x8056fa,64.);
+    // Desk draws the shared playback wallpaper before the glass panel.
     let cover=l.shape==MiniShape::Cover;
     let art=artwork_bounds(l);
     let radius=artwork_radius(art);
@@ -925,6 +923,7 @@ impl Desk {
             duration_ms:self.audio.duration_ms,volume,ab_available:self.ab_available(),ab:self.audio.ab_repeat,
             lyrics:lyric_panel, sweep_time, animate_dots: !self.extra.reduce, sweep: !self.extra.no_sweep && !self.extra.reduce, lyric_offset:self.extra.offset as i64,
         };
+        self.backdrop(ctx, glow);
         draw(ctx,glow,&snap,|ui,a| {
             if let Some(t)=&song {
                 if local_files::is_playable_local(&t.uri) {

@@ -46,3 +46,12 @@ jobs:
         run: cargo test --locked --workspace
       - name: Release build
         run: cargo build --locked --release --workspace
+      - name: Package playback preview
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev/lyrics-engine-2026-12-24'
+        run: ARCH="$(uname -m)" APP_ONLY=0 bash scripts/package-macos.sh target/release/Rustify target/release/rustify-cli
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev/lyrics-engine-2026-12-24'
+        with:
+          name: spotyrust-preview-${{ matrix.arch }}
+          path: dist/macos/*.dmg
+          if-no-files-found: error

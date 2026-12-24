@@ -969,7 +969,6 @@ pub struct Art {
     /// When, and whether the server said that there is no such picture.
     failed: HashMap<String, (f64, bool)>,
     wall: Option<ImageId>,
-    wall_light: f32,
     previous: Option<ImageId>,
     since: f64,
 }
@@ -1164,7 +1163,7 @@ impl Art {
         self.trim(ctx);
         ctx.request_repaint()
     }
-    // Run after layout so a visible cover request always takes priority.
+    // Request a backdrop even when the current route has no visible cover.
     pub fn ensure_wallpaper(&mut self, ctx: &Context, jobs: &Jobs, art: &ImageSet) {
         if urls(art).any(|url| self.images.contains_key(url.as_ref()) || self.pending.contains(url.as_ref())) {
             return;
@@ -1180,20 +1179,14 @@ impl Art {
             urls(art).find_map(|u| {
                 self.images.get_mut(&*u).map(|e| {
                     e.seen = ctx.frame;
-                    (e.blur, e.light)
+                    e.blur
                 })
             })
         });
-        let next = match id {
-            Some((image, light)) => {
-                self.wall_light = light;
-                Some(image)
-            }
-            None if art.is_some() => self.wall,
-            None => {
-                self.wall_light = 0.;
-                None
-            }
+        let next = if art.is_none() {
+            None
+        } else {
+            id.or(self.wall)
         };
         if next != self.wall {
             self.previous = self.wall;
@@ -1255,7 +1248,7 @@ impl Art {
                 );
                 drop(p);
                 // Bright covers get a second veil, as strong as grey text needs, that moves with the crossfade.
-                let bright = self.wall_light;
+                let bright = self.images.values().filter(|e| Some(e.blur) == self.wall).map(|e| e.light).fold(0., f32::max);
                 let bright = ctx.animate(Id::new("wall-light"), bright, Tuning::SMOOTH);
                 let veil = |kept: f32| {
                     Color::hex(0x080714)
@@ -1530,6 +1523,29 @@ mod tests {
     }
     fn pixels() -> (u32, u32, Vec<u8>, u32, Vec<u8>) {
         (1, 1, vec![0; 4], 7, vec![0; 80 * 80 * 4])
+    }
+
+    #[test]
+    fn playback_wallpaper_reuses_blur_and_switches_when_ready() {
+        let mut ctx = Context::new();
+        let mut art = Art::default();
+        let g = glow(&mut ctx);
+        let first = listed(&[("1e02", Some(300))]);
+        let second = listed(&[("4851", Some(64))]);
+        let a = first.pick(80).unwrap();
+        let b = second.pick(80).unwrap();
+        art.insert(&mut ctx, a.clone(), Ok(pixels()));
+        for color in [0x113355, 0x551122, 0x000000] {
+            art.wallpaper(&mut ctx, Some(&first), g, color, 54., true);
+            assert_eq!(art.wall, Some(art.images[&a].blur));
+        }
+        art.wallpaper(&mut ctx, Some(&second), g, 0, 54., true);
+        assert_eq!(art.wall, Some(art.images[&a].blur));
+        art.insert(&mut ctx, b.clone(), Ok(pixels()));
+        art.wallpaper(&mut ctx, Some(&second), g, 0, 54., true);
+        assert_eq!(art.wall, Some(art.images[&b].blur));
+        art.wallpaper(&mut ctx, None, g, 0, 54., false);
+        assert!(art.wall.is_none());
     }
 
     #[test]

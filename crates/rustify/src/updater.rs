@@ -1223,7 +1223,7 @@ pub(super) fn update_secondary(ui: &mut Ui, slot: Rect, label: &str) -> bool {
 fn highlights() -> impl Iterator<Item = &'static str> {
     include_str!("../../../RELEASE_NOTES.md")
         .lines()
-        .skip_while(|line| *line != "## What’s new")
+        .skip_while(|line| *line != "## Что нового")
         .skip(1)
         .take_while(|line| !line.starts_with('#'))
         .filter_map(|line| line.strip_prefix("- "))
@@ -1383,7 +1383,7 @@ mod tests {
         assert!(!pending_news(&dir, CURRENT_VERSION));
         fs::remove_dir_all(dir).unwrap();
         assert!(include_str!("../../../RELEASE_NOTES.md")
-            .starts_with(&format!("# Rustify {CURRENT_VERSION}")));
+            .starts_with(&format!("# spotyrust {CURRENT_VERSION}")));
         assert!((1..=3).contains(&highlights().count()));
     }
 

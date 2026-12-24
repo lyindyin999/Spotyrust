@@ -248,7 +248,9 @@ impl Desk {
         show_news
     }
     /// Blurred artwork behind everything.
-    fn backdrop(&mut self, ctx: &mut Context, g: ImageId) {
+    pub(super) fn backdrop(&mut self, ctx: &mut Context, g: ImageId) {
+        self.look.apply(ctx);
+        css::apply_to_context(ctx, ACCENT);
         let p = self.pages.get(&self.route).cloned();
         let color = self
             .audio
@@ -256,47 +258,45 @@ impl Desk {
             .as_ref()
             .and_then(|t| t.color.or_else(|| self.art.color(&t.art)));
         let hint = p.as_deref().and_then(Page::color);
-        let track_wall = self
+        let current = self
             .audio
             .now_playing
             .as_ref()
             .map(|t| &t.art)
             .filter(|a| !a.sources.is_empty());
-        let wall = track_wall.or_else(|| match p.as_deref() {
-            Some(Page::Home(h)) => h
-                .sections
-                .iter()
-                .flat_map(|s| &s.cards)
-                .find(|c| !c.art.sources.is_empty())
-                .map(|c| &c.art),
-            Some(Page::Artist(a)) => Some(&a.art),
-            Some(Page::Album(a)) => Some(&a.art),
-            Some(Page::List(a)) => Some(&a.art),
-            Some(Page::User(p)) if !p.image.sources.is_empty() => Some(&p.image),
-            _ => None,
-        });
+        if let Some(art) = current.filter(|_| !self.extra.plain) {
+            self.art.ensure_wallpaper(ctx, &self.jobs, art);
+        }
+        // Do not swap to an unrelated page image during playback.
+        let wall = current.or_else(|| match p.as_deref() {
+                _ if self.audio.now_playing.is_some() => None,
+                Some(Page::Home(h)) => h
+                    .sections
+                    .iter()
+                    .flat_map(|s| &s.cards)
+                    .find(|c| !c.art.sources.is_empty())
+                    .map(|c| &c.art),
+                Some(Page::Artist(a)) => Some(&a.art),
+                Some(Page::Album(a)) => Some(&a.art),
+                Some(Page::List(a)) => Some(&a.art),
+                Some(Page::User(p)) if !p.image.sources.is_empty() => Some(&p.image),
+                _ => None,
+            });
         self.art.wallpaper(
             ctx,
             wall.filter(|_| !self.extra.plain),
             g,
             color.or(hint).unwrap_or(0x9a60ac),
             self.look.light,
-            track_wall.is_some() && !self.extra.plain,
+            current.is_some() && !self.extra.plain,
         );
     }
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
         #[cfg(feature = "lab")]
         self.lab_keys(ctx);
         let show_news = self.begin(ctx);
-        self.look.apply(ctx);
-        css::apply_to_context(ctx, ACCENT);
         self.backdrop(ctx, g);
         self.layout(ctx);
-        if !self.extra.plain {
-            if let Some(track) = self.audio.now_playing.as_ref() {
-                self.art.ensure_wallpaper(ctx, &self.jobs, &track.art);
-            }
-        }
         self.overlays(ctx, show_news);
         #[cfg(feature = "lab")]
         self.tuner(ctx);
