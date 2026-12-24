@@ -1044,10 +1044,6 @@ impl Desk {
         }
         group(ui, tr("Appearance"));
         self.zoom_level(ui);
-        if self.setting_switch(ui, tr("Blurred artwork"), !self.extra.plain) {
-            self.extra.plain ^= true;
-            self.save()
-        }
         let b = self.setting(ui, tr("Artwork quality"));
         let mut quality = self.extra.artwork as usize;
         let labels = ArtworkQuality::ALL.map(|q| tr(q.label()));

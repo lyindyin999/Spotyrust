@@ -987,20 +987,22 @@ fn urls(art: &ImageSet) -> impl Iterator<Item = Cow<'_, str>> {
 // The bundled theme uses opaque fallback colors. Once playback artwork
 // is available those colors should sit underneath it, not hide it.
 fn wallpaper_alpha(explicit: Option<f32>, solid_bg: bool, track: bool) -> f32 {
+    // Playback artwork is the base layer, including for previously saved themes.
+    if track { return 1.; }
     match explicit {
         Some(opacity) => opacity.clamp(0., 1.),
-        None if solid_bg && !track => 0.,
+        None if solid_bg => 0.,
         None => 1.,
     }
 }
 
 #[test]
-fn playback_art_survives_opaque_theme_and_respects_user_opacity() {
+fn playback_art_is_always_visible_even_with_legacy_css() {
     assert_eq!(wallpaper_alpha(None, true, true), 1.);
     assert_eq!(wallpaper_alpha(None, true, false), 0.);
     assert_eq!(wallpaper_alpha(None, false, true), 1.);
-    assert_eq!(wallpaper_alpha(Some(0.), true, true), 0.);
-    assert_eq!(wallpaper_alpha(Some(0.35), true, true), 0.35);
+    assert_eq!(wallpaper_alpha(Some(0.), true, true), 1.);
+    assert_eq!(wallpaper_alpha(Some(0.35), true, true), 1.);
 }
 
 impl Art {
@@ -1238,7 +1240,7 @@ impl Art {
                 )
             }
             if self.wall.is_some() || self.previous.is_some() {
-                let ov = theme.bg_overlay_opacity.unwrap_or(1.);
+                let ov = if track { 1. } else { theme.bg_overlay_opacity.unwrap_or(1.) };
                 p.gradient(
                     s,
                     0.,

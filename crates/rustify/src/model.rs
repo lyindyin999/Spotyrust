@@ -441,7 +441,6 @@ pub struct Extras {
     pub eco: bool,
     pub fps_limit: FpsLimit,
     pub close_behavior: CloseBehavior,
-    pub plain: bool,
     pub output: Option<String>,
     pub audio_quality: AudioQuality,
     /// Change it with [`Desk::set_artwork`].
@@ -1114,4 +1113,11 @@ mod tests {
         assert_eq!(x.history.len(), 10);
         assert_eq!(x.history[0], "12");
     }
+}
+
+#[test]
+fn legacy_plain_setting_no_longer_disables_artwork() {
+    let prefs: Extras = serde_json::from_str(r#"{"plain":true,"zoom":1}"#).unwrap();
+    assert_eq!(prefs.zoom, 1);
+    assert!(serde_json::to_value(prefs).unwrap().get("plain").is_none());
 }

@@ -264,7 +264,7 @@ impl Desk {
             .as_ref()
             .map(|t| &t.art)
             .filter(|a| !a.sources.is_empty());
-        if let Some(art) = current.filter(|_| !self.extra.plain) {
+        if let Some(art) = current {
             self.art.ensure_wallpaper(ctx, &self.jobs, art);
         }
         // Do not swap to an unrelated page image during playback.
@@ -284,11 +284,11 @@ impl Desk {
             });
         self.art.wallpaper(
             ctx,
-            wall.filter(|_| !self.extra.plain),
+            wall,
             g,
             color.or(hint).unwrap_or(0x9a60ac),
-            self.look.light,
-            current.is_some() && !self.extra.plain,
+            if current.is_some() { 108. } else { self.look.light },
+            current.is_some(),
         );
     }
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
