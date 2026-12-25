@@ -36,7 +36,15 @@ pub fn active_line(l: &Lyrics, ms: u64) -> Option<usize> {
 
 pub fn interval(l: &Lyrics, n: usize, duration: u64) -> u64 {
     let x = &l.lines[n];
-    let next = l.lines.get(n + 1).map(|p| p.start_ms).unwrap_or(duration);
+    let next = l.lines.get(n + 1).map(|p| p.start_ms).unwrap_or_else(|| {
+        if duration > x.start_ms {
+            duration
+        } else {
+            // Connect may deliver duration after the first lyric frame.
+            x.end_ms.or_else(|| x.syllables.last().and_then(|s| s.end_ms))
+                .unwrap_or(duration)
+        }
+    });
     x.end_ms
         .filter(|ms| *ms > x.start_ms)
         .unwrap_or(next)
@@ -47,22 +55,22 @@ pub fn interval(l: &Lyrics, n: usize, duration: u64) -> u64 {
 /// Provide the active cue to the painter, which sweeps across its shaped width.
 pub fn fill_at(line: &LyricLine, now: u64, length: u64) -> impl Fn(usize) -> (f32, f32) {
     let end = line.start_ms.saturating_add(length);
-    let cues = &line.syllables;
+    let cues = &line.syllables[..line.syllables.partition_point(|cue| cue.start_ms < end)];
     let n = cues.partition_point(|cue| cue.start_ms <= now);
-    let timed = cues.last().is_some_and(|c| c.start_ms < end);
+    let timed = !cues.is_empty();
     let (start, stop, from, until) = if !timed {
         (0, usize::MAX, line.start_ms, end)
     } else if n == 0 {
         (0, usize::MAX, line.start_ms, line.start_ms)
     } else {
         let cue = &cues[n - 1];
-        let next = cues.get(n);
-        let limit = next.map_or(end, |s| s.start_ms);
+        let next = line.syllables.get(n);
+        let limit = next.map_or(end, |s| s.start_ms.min(end));
         (
             cue.start,
             next.map_or(usize::MAX, |s| s.start),
             cue.start_ms,
-            cue.end_ms.unwrap_or(limit).min(limit),
+            cue.end_ms.filter(|&t| t > cue.start_ms).unwrap_or(limit).min(limit),
         )
     };
     let duration = until.saturating_sub(from);
@@ -282,4 +290,27 @@ fn held_position_does_not_cross_cue_or_seek() {
     assert_eq!(c.paused_position(key, 120), 100);
     assert_eq!(c.paused_position((2, 0, 0), 120), 120);
     assert_eq!(c.paused_position(key, 200), 200);
+}
+
+#[test]
+fn overlapping_next_line_preserves_timed_prefix_and_rest() {
+    let line = LyricLine {
+        words: "раз два".into(),
+        syllables: vec![
+            Syllable { start: 0, start_ms: 100, end_ms: Some(300) },
+            Syllable { start: 7, start_ms: 800, end_ms: Some(950) },
+        ],
+        ..Default::default()
+    };
+    assert_eq!(fill_at(&line, 200, 700)(0).0, 0.5);
+    assert_eq!(fill_at(&line, 600, 700)(0).0, 1.);
+    assert_eq!(fill_at(&line, 600, 700)(7).0, 0.);
+    assert_eq!(fill_at(&line, 50, 700)(0).0, 0.);
+}
+
+#[test]
+fn unknown_duration_keeps_recorded_final_end() {
+    let mut l = Lyrics::default();
+    l.lines.push(LyricLine { start_ms: 400, end_ms: Some(1900), ..Default::default() });
+    assert_eq!(interval(&l, 0, 0), 1500);
 }

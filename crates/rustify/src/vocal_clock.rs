@@ -151,13 +151,10 @@ fn add_breaks(l: &mut lyrics::Lyrics, duration: u64) {
                     ..Default::default()
                 });
             }
-            if let Some(t) = x
-                .syllables
-                .last()
-                .and_then(|s| s.end_ms)
-                .filter(|t| *t > x.start_ms)
-            {
-                x.end_ms = Some(t);
+            if let Some(last) = x.syllables.last() {
+                if let Some(t) = last.end_ms.filter(|&t| t > last.start_ms) {
+                    x.end_ms = Some(x.end_ms.filter(|&e| e > last.start_ms).unwrap_or(t).min(t));
+                }
             }
             prev_end = x.end_ms.filter(|t| *t > x.start_ms);
         } else {
@@ -181,6 +178,21 @@ pub(super) fn prepare(l: &mut lyrics::Lyrics, song: &Track) {
         return;
     }
     l.lines.sort_by_key(|line| line.start_ms);
+    // A provider can timestamp the whole phrase well before its first vocal.
+    // Keep the instrumental marker until the first timed syllable, without
+    // moving a line past another one or changing any syllable timestamp.
+    for i in 0..l.lines.len() {
+        let next = l.lines.get(i + 1).map_or(u64::MAX, |x| x.start_ms);
+        let line = &mut l.lines[i];
+        if let Some(first) = line.syllables.first() {
+            if first.start == 0 && first.start_ms.saturating_sub(line.start_ms) >= BREAK_MS
+                && first.start_ms < next && line.end_ms.is_none_or(|t| first.start_ms < t)
+                && !instrumental(&line.words)
+            {
+                line.start_ms = first.start_ms;
+            }
+        }
+    }
     let lengths = phrase_lengths(l, song.duration_ms);
     for (i, estimated) in lengths.into_iter().enumerate() {
         let next = l.lines.get(i + 1).map_or(song.duration_ms, |x| x.start_ms);
@@ -376,4 +388,22 @@ fn explicit_end_at_next_line_is_never_shortened() {
     prepare(&mut l, &Track { duration_ms: 6000, ..Default::default() });
     assert_eq!(l.lines[0].end_ms, Some(5000));
     assert_eq!(playback::active_line(&l, 4999), Some(0));
+}
+
+#[test]
+fn dots_cover_lead_in_until_first_recorded_word() {
+    let mut l = lyrics::Lyrics::default();
+    l.sync_type = "SYLLABLE_SYNCED".into();
+    l.lines.push(lyrics::LyricLine {
+        start_ms: 100, end_ms: Some(3000), words: "тест".into(),
+        syllables: vec![lyrics::Syllable { start: 0, start_ms: 2100, end_ms: Some(2700) }],
+    });
+    prepare(&mut l, &Track { duration_ms: 3000, ..Default::default() });
+    assert_eq!(l.lines.len(), 2);
+    assert!(l.lines[0].words.is_empty());
+    assert_eq!(l.lines[0].end_ms, Some(2100));
+    assert_eq!(l.lines[1].start_ms, 2100);
+    assert_eq!(l.lines[1].end_ms, Some(2700));
+    assert_eq!(playback::active_line(&l, 2099), Some(0));
+    assert_eq!(playback::active_line(&l, 2100), Some(1));
 }

@@ -14,10 +14,14 @@ fn wave(ms: u64, index: u64) -> f32 {
 }
 
 pub(super) fn dots(ui: &mut Ui, cx: f32, cy: f32, size: f32, color: Color, elapsed: Option<u64>) {
+    draw_dots(ui, cx, cy, size, color, elapsed, 1.);
+}
+
+fn draw_dots(ui: &mut Ui, cx: f32, cy: f32, size: f32, color: Color, elapsed: Option<u64>, amplitude: f32) {
     let radius = size * 0.135;
     for i in 0..3 {
         let x = cx + (i as f32 - 1.) * size * 0.66;
-        let y = cy + elapsed.map_or(0., |ms| wave(ms, i)) * size * 0.18;
+        let y = cy + elapsed.map_or(0., |ms| wave(ms, i)) * size * 0.18 * amplitude;
         ui.painter().fill(rect(x-radius, y-radius, radius*2., radius*2.), radius, color);
     }
 }
@@ -201,7 +205,7 @@ impl Desk {
                         };
                         let at = vec2(x, r.center().y - layout.size.y * 0.5);
                         let scale = 1.;
-                        let sweep = on && !line.words.is_empty() && !self.extra.no_sweep && !self.extra.reduce;
+                        let sweep = on && !ui.ctx.theme.reduce_motion && !line.words.is_empty() && !self.extra.no_sweep && !self.extra.reduce;
                         let shade = if l.sync_type == "UNSYNCED" {
                             WHITE
                         } else {
@@ -216,9 +220,13 @@ impl Desk {
                         if line.words.trim().is_empty() {
                             let motion = on && !self.extra.reduce && !ui.ctx.theme.reduce_motion;
                             let elapsed = motion.then(|| now.saturating_sub(line.start_ms));
+                            let stop = l.lines.get(i + 1).map_or(song.duration_ms, |next| next.start_ms);
+                            let settle = if stop > line.start_ms {
+                                (stop.saturating_sub(now) as f32 / 180.).min(1.)
+                            } else { 1. };
                             let color = shade.lerp(WHITE, lit.max(h * 0.50));
                             let cx = if big { origin.x } else if l.is_rtl { origin.x - size * 0.82 } else { origin.x + size * 0.82 };
-                            dots(ui, cx, origin.y, size, color, elapsed);
+                            draw_dots(ui, cx, origin.y, size, color, elapsed, settle * settle);
                             if motion && !old && self.audio.is_playing() {
                                 ui.ctx.request_repaint_after(Duration::from_millis(if self.extra.eco { 33 } else { 16 }));
                             }
