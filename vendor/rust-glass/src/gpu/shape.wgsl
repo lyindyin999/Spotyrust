@@ -89,6 +89,17 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
     o.p = mix(lo, hi, c);
     o.t = mix(s.uv.xy, s.uv.zw, c);
     o.pos = to_ndc(o.p);
+    if (s.pad == 1.0 && (s.kind == IMAGE || s.kind == RRECT)) {
+        let tilt = select(s.uv.zw, s.color2.xy, s.kind == IMAGE);
+        let mid = (s.rect.xy + s.rect.zw) * 0.5;
+        let span = max(s.rect.zw - s.rect.xy, vec2f(1.0));
+        let delta = o.p - mid;
+        let w = 1.0 + 0.052 * dot(delta / span, tilt);
+        let projected = mid + span * tilt * 0.014
+            + (delta - tilt * dot(delta, tilt) * 0.012) / w;
+        // Perspective-correct interpolation across both triangles.
+        o.pos = to_ndc(projected) * w;
+    }
     o.i = ii;
     return o;
 }
@@ -191,6 +202,7 @@ fn fs(in: VOut) -> @location(0) vec4f {
         }
     }
 
-    let a = color.a * cov * clip_coverage(s.clip, p) * mask_coverage(s.mask, p);
+    let screen = select(p, in.pos.xy, s.pad == 1.0);
+    let a = color.a * cov * clip_coverage(s.clip, screen) * mask_coverage(s.mask, screen);
     return vec4f(color.rgb * a, a);
 }

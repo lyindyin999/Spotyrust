@@ -547,7 +547,10 @@ impl Desk {
     }
     /// The artwork of the big player: a press plays or pauses.
     fn stage_art(&mut self, ui: &mut Ui, a: Rect) {
+        let tilt: Vec2 = ui.ctx.get(Id::new("stage-tilt"));
+        let start = ui.painter().shape_count();
         self.now_art(ui, a);
+        ui.painter().tilt_card(start, tilt);
         let r = hit(ui, "art", a, if self.audio.is_playing() { tr("Pause") } else { tr("Play") }).0;
         if r.clicked() {
             self.toggle()

@@ -1218,8 +1218,9 @@ impl Art {
             background(ctx, g, color)
         }
         let s = ctx.screen;
+        let tilt: Vec2 = ctx.get(Id::new("stage-tilt"));
         let mut p = ctx.background();
-        let uv = rect(0.03, 0.06, 0.94, 0.88);
+        let uv = rect(0.03 + tilt.x * 0.009, 0.06 + tilt.y * 0.012, 0.94, 0.88);
         if wall_alpha > 0.001 {
             if let Some(old) = self.previous {
                 p.image(

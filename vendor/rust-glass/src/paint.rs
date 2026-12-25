@@ -265,6 +265,27 @@ pub struct Feather {
 }
 
 impl Painter<'_> {
+    /// Start of a group of shapes on this layer.
+    pub fn shape_count(&self) -> usize {
+        self.paint.layers[self.layer].shapes.len()
+    }
+
+    /// Project the card and shadow together using spare instance fields.
+    pub fn tilt_card(&mut self, start: usize, tilt: Vec2) {
+        if tilt.x == 0. && tilt.y == 0. { return; }
+        let group = &mut self.paint.layers[self.layer].shapes[start..];
+        if !group.iter().any(|s| s.kind == IMAGE) { return; }
+        for s in group {
+            let axes = [tilt.x.clamp(-1., 1.), tilt.y.clamp(-1., 1.)];
+            match s.kind {
+                IMAGE => s.color2[..2].copy_from_slice(&axes),
+                RRECT => s.uv[2..].copy_from_slice(&axes),
+                _ => continue,
+            }
+            s.pad = 1.;
+        }
+    }
+
     fn px(&self, r: Rect) -> [f32; 4] {
         let s = self.paint.ppp;
         [r.min.x * s, r.min.y * s, r.max.x * s, r.max.y * s]

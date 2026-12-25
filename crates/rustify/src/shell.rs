@@ -295,6 +295,15 @@ impl Desk {
         #[cfg(feature = "lab")]
         self.lab_keys(ctx);
         let show_news = self.begin(ctx);
+        let active = self.v.expanded && self.v.stage.mode == 0 && self.audio.now_playing.is_some()
+            && !ctx.theme.reduce_motion;
+        let screen = ctx.screen;
+        let target = ctx.input.pointer.filter(|p| active && screen.contains(*p)).map_or(vec2(0., 0.), |p| {
+            let d = p - screen.center();
+            vec2(2. * d.x / screen.width().max(1.), 2. * d.y / screen.height().max(1.))
+        });
+        let tilt = ctx.animate_vec2(Id::new("stage-spring"), target, Tuning::new(0.38, 1.)).value();
+        ctx.set(Id::new("stage-tilt"), if active { tilt } else { vec2(0., 0.) });
         self.backdrop(ctx, g);
         self.layout(ctx);
         self.overlays(ctx, show_news);
