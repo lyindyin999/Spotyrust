@@ -564,8 +564,8 @@ impl Desk {
         let x = if motion && !video && self.v.bar_old.is_some() {
             phase(ui.ctx.time, self.v.bar_since, 0.52)
         } else { 1. };
-        if let (Some(old), Some(song)) = (&self.v.bar_old, &self.audio.now_playing)
-            && x < 1. && song.narration.is_none() && old.narration.is_none()
+        if let Some((old, song)) = self.v.bar_old.as_ref().zip(self.audio.now_playing.as_ref())
+            .filter(|(old, song)| x < 1. && song.narration.is_none() && old.narration.is_none())
         {
             ui.ctx.request_repaint();
             let (before, after) = (old.art.clone(), song.art.clone());
