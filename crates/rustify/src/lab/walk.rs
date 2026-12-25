@@ -1313,7 +1313,8 @@ async fn covers_and_debug_info_in_settings() {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "offline gallery"]
 async fn gallery_capture() {
-    let mut w = Walk::playing(NORMAL).await;
+    let mut w = Walk::new(NORMAL).await;
+    w.play("water", 1, 75_500, true).await;
     crate::i18n::set(crate::i18n::Language::English);
     w.go(Route::home()).await;
     w.save("home");
@@ -1322,7 +1323,6 @@ async fn gallery_capture() {
     w.desk().expand_player();
     w.wait().await;
     w.save("player");
-    w.desk().player.seek_ms(75_500);
     w.tap(Key::Char('l'));
     w.wait().await;
     w.save("words");
