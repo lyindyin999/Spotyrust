@@ -1,51 +1,81 @@
 <p align="center">
-  <img src="docs/spotyrust.svg" width="100%" alt="spotyrust — Native Spotify player for macOS">
+  <img src="docs/brand/mark.svg" width="104" alt="spotyrust">
+</p>
+
+<h1 align="center">spotyrust</h1>
+
+<p align="center">
+  <strong>A native Spotify player for macOS, with synced lyrics and a backdrop that follows the music.</strong>
 </p>
 
 <p align="center">
-  <strong>Play your library, follow the lyrics, and let the artwork fill the window.</strong><br>
-  Built in Rust for macOS 12 and later. Spotify Premium is required for streaming.
+  <a href="#releases"><img src="docs/brand/build.svg" alt="Preview build"></a>
+  <a href="#download"><img src="docs/brand/macOS.svg" alt="macOS 12+"></a>
+  <a href="Cargo.toml"><img src="docs/brand/Rust.svg" alt="Rust 2021"></a>
+  <a href="LICENSE"><img src="docs/brand/license.svg" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/lyindyin999/Spotyrust/actions/runs/51848829346/artifacts/17873855512"><img src="docs/downloads/arm64.svg" width="174" alt="Download the Apple Silicon preview"></a>
-  &nbsp;
-  <a href="https://github.com/lyindyin999/Spotyrust/actions/runs/51848829346/artifacts/17873068518"><img src="docs/downloads/intel.svg" width="174" alt="Download the Intel Mac preview"></a>
-</p>
-
-<p align="center">
-  <sub>PREVIEW &nbsp;·&nbsp; GitHub sign-in required &nbsp;·&nbsp; <a href="https://github.com/lyindyin999/Spotyrust/archive/f52034e82a82c27d76259f7b6963a85dfe3a4676.zip">Source ZIP</a></sub>
-</p>
-
-<p align="center">
-  <a href="#install">Install</a> &nbsp;·&nbsp;
+  <a href="#download"><strong>Download</strong></a> &nbsp;·&nbsp;
+  <a href="#screenshots">Screenshots</a> &nbsp;·&nbsp;
   <a href="#lyrics">Lyrics</a> &nbsp;·&nbsp;
-  <a href="#build-from-source">Build</a> &nbsp;·&nbsp;
-  <a href="#releases">Releases</a> &nbsp;·&nbsp;
-  <a href="#support">Support</a>
+  <a href="#build-from-source">Build from source</a> &nbsp;·&nbsp;
+  <a href="RELEASE_NOTES.md">Release notes</a>
 </p>
 
-![Expanded player with artwork on the left and playback controls on the right](docs/screenshots/now-playing.webp)
+<p align="center">
+  <a href="docs/screenshots/spotyrust-home.webp"><img src="docs/screenshots/spotyrust-home.webp" alt="spotyrust Home with library navigation, Daily Mix covers and playback controls" width="100%"></a>
+</p>
 
-## Now playing
+spotyrust plays music directly on your Mac. Browse your library, open a mix or switch devices with Spotify Connect. The current cover sets the background across the app.
 
-Open the cover in the bottom bar to expand the player. The current track’s artwork carries across the library, search results and playlists as a softly blurred background.
+## Screenshots
 
-- **Focus on the music.** After five seconds of inactivity during playback, the expanded player hides its controls. Move the pointer to bring them back.
-- **Follow the vocals.** Click the microphone button to see lyrics. Click a synced line to jump to it.
-- **Keep listening while you work.** Switch to the mini player or choose another playback device through Spotify Connect.
-- **Make it yours.** Browse local files, adjust the equalizer or customize the interface with `custom.css`.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/spotyrust-player.webp"><img src="docs/screenshots/spotyrust-player.webp" width="100%" alt="Expanded player showing Long Way Down to Water by Vera Lund"></a><br>
+      <sub><strong>Now playing</strong> · Open the cover to expand the player. Controls fade after five seconds of inactivity during playback.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/spotyrust-words.webp"><img src="docs/screenshots/spotyrust-words.webp" width="100%" alt="Lyrics beside the album cover and playback controls"></a><br>
+      <sub><strong>Synced lyrics</strong> · Follow the highlight from left to right. Click a timed line to jump to that part of the track.</sub>
+    </td>
+  </tr>
+</table>
 
-<details>
-<summary>More screenshots · Library and equalizer</summary>
+<sub>Captured in spotyrust with an offline demo library. [View the album page](docs/screenshots/spotyrust-album.webp)</sub>
 
-These two reference views come from the upstream Rustify project. The macOS preview uses different branding and controls.
+## Download
 
-| Home | Equalizer |
-| :---: | :---: |
-| [![Home screen](docs/screenshots/home.png)](docs/screenshots/home.png) | [![Equalizer](docs/screenshots/equalizer.png)](docs/screenshots/equalizer.png) |
+<table align="center">
+  <tr>
+    <td align="center" width="260">
+      <br>
+      <img src="docs/brand/arm.svg" width="64" alt=""><br>
+      <strong>Apple Silicon</strong><br>
+      <sub>M-series · arm64</sub><br><br>
+      <a href="https://github.com/lyindyin999/Spotyrust/actions/runs/51848829346/artifacts/17873855512"><img src="docs/brand/get.svg" width="140" alt="Download for Apple Silicon"></a><br>
+      <sub>macOS 12+ · DMG in ZIP</sub><br><br>
+    </td>
+    <td align="center" width="260">
+      <br>
+      <img src="docs/brand/intel.svg" width="64" alt=""><br>
+      <strong>Intel Mac</strong><br>
+      <sub>Intel · x86_64</sub><br><br>
+      <a href="https://github.com/lyindyin999/Spotyrust/actions/runs/51848829346/artifacts/17873068518"><img src="docs/brand/get.svg" width="140" alt="Download for Intel Mac"></a><br>
+      <sub>macOS 12+ · DMG in ZIP</sub><br><br>
+    </td>
+  </tr>
+</table>
 
-</details>
+<p align="center">
+  <a href="#install">First launch</a> &nbsp;·&nbsp;
+  <a href="https://github.com/lyindyin999/Spotyrust/archive/f52034e82a82c27d76259f7b6963a85dfe3a4676.zip">Source ZIP</a> &nbsp;·&nbsp;
+  <a href="#releases">Preview builds</a>
+</p>
+
+Sign in to GitHub to download the preview. Streaming requires Spotify Premium.
 
 ## Install
 
@@ -57,6 +87,8 @@ These two reference views come from the upstream Rustify project. The macOS prev
 The preview is locally signed and has not been notarized by Apple. If macOS blocks it, review the source and build it locally. You can run spotyrust without installing the official Spotify desktop app.
 
 ## Lyrics
+
+Click the microphone in the player to open the lyrics view.
 
 | What you see | How to read it |
 | --- | --- |
@@ -137,7 +169,7 @@ Graphics tests marked as ignored need a compatible GPU. Automated tests do not v
 
 **[Preview f52034e](https://github.com/lyindyin999/Spotyrust/actions/runs/51848829346)** · [Release notes](RELEASE_NOTES.md) · [GitHub Releases](https://github.com/lyindyin999/Spotyrust/releases)
 
-The download buttons point to temporary GitHub Actions artifacts scheduled to expire on March 25, 2027. If a link expires, [build the same revision](#build-from-source). No stable release has been published yet.
+The [download buttons](#download) point to temporary GitHub Actions artifacts scheduled to expire on March 25, 2027. If a link expires, [build the same revision](#build-from-source). No stable release has been published yet.
 
 ## Support
 
