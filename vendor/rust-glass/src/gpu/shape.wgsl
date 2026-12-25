@@ -196,6 +196,13 @@ fn fs(in: VOut) -> @location(0) vec4f {
                     + textureSampleLevel(image, samp, in.t + r, fine) + textureSampleLevel(image, samp, in.t - r, fine)) * 0.25;
             }
             color = vec4f(t.rgb * s.color.rgb, t.a * s.color.a);
+            if (s.pad == 1.0) {
+                let tilt = s.color2.xy;
+                let uv = (p - center) / max(half, vec2f(1.0));
+                let dist = dot(uv, vec2f(0.85, 0.38)) - dot(tilt, vec2f(0.88, 0.42));
+                let sheen = exp(-7.0 * dist * dist) * min(length(tilt), 1.0) * 0.135;
+                color = vec4f(mix(color.rgb, vec3f(1.0), sheen), color.a);
+            }
         } else {
             let t = clamp(dot((p - s.rect.xy) / max(half * 2.0, vec2f(1.0)), s.uv.xy), 0.0, 1.0);
             color = mix(s.color, s.color2, t);

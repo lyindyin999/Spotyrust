@@ -496,15 +496,18 @@ impl Desk {
         region(ctx, "stage", area.translate(vec2(0., 12. * (1. - t))), |ui| {
             ui.opacity = t;
             let a = ui.available();
-            if icon(ui, "down", sub(a, 0., 0., 40., 40.), Icon::ChevronDown, tr("Close player"), false) {
+            let fade: f32 = ui.ctx.get(Id::new("stage-fade"));
+            ui.opacity = t * (1. - fade);
+            if fade < 0.995 && icon(ui, "down", sub(a, 0., 0., 40., 40.), Icon::ChevronDown, tr("Close player"), false) {
                 self.v.expanded = false;
                 self.v.fullscreen = false
             }
             let (label, uri) = (self.audio.context_label.clone(), self.audio.context_uri.clone());
-            if !label.is_empty() && link_text_ex(ui, "from", sub(a, 48., 0., a.width() - 96., 40.), &self.source_line(), 14., Weight::Medium, MUTED).0 && !uri.is_empty() {
+            if fade < 0.995 && !label.is_empty() && link_text_ex(ui, "from", sub(a, 48., 0., a.width() - 96., 40.), &self.source_line(), 14., Weight::Medium, MUTED).0 && !uri.is_empty() {
                 self.v.expanded = false;
                 self.open(ui.ctx, &uri)
             }
+            ui.opacity = t;
             let b = Rect { min: a.min + vec2(0., 52.), max: a.max - vec2(0., 12.) };
             let (w, h) = (b.width(), b.height());
             let gap = if w < 760. { 28. } else { 48. };
@@ -548,8 +551,36 @@ impl Desk {
     /// The artwork of the big player: a press plays or pauses.
     fn stage_art(&mut self, ui: &mut Ui, a: Rect) {
         let tilt: Vec2 = ui.ctx.get(Id::new("stage-tilt"));
+        let origin: Rect = ui.ctx.get(Id::new("stage-origin"));
+        let motion = !ui.ctx.theme.reduce_motion && !self.extra.reduce && self.v.stage.mode == 0;
+        let a = if motion && origin.width() > 0. && ui.opacity < 1. {
+            let t = ui.opacity;
+            Rect::from_center_size(origin.center() + (a.center() - origin.center()) * t,
+                origin.size() + (a.size() - origin.size()) * t)
+        } else { a };
         let start = ui.painter().shape_count();
-        self.now_art(ui, a);
+        let video = self.extra.canvas && !self.movie.frames.is_empty()
+            && self.audio.now_playing.as_ref().is_some_and(|song| song.uri == self.movie.uri);
+        let x = if motion && !video && self.v.bar_old.is_some() {
+            phase(ui.ctx.time, self.v.bar_since, 0.52)
+        } else { 1. };
+        if let (Some(old), Some(song)) = (&self.v.bar_old, &self.audio.now_playing)
+            && x < 1. && song.narration.is_none() && old.narration.is_none()
+        {
+            ui.ctx.request_repaint();
+            let (before, after) = (old.art.clone(), song.art.clone());
+            let alpha = ui.opacity;
+            let blend = x * x * (3. - 2. * x);
+            ui.opacity = alpha * (1. - blend);
+            let back = Rect::from_center_size(a.center(), a.size() * (1. - 0.18 * x));
+            self.cover(ui, back, &before, false, Icon::Music);
+            ui.opacity = alpha * blend;
+            let front = Rect::from_center_size(a.center(), a.size() * (0.90 + 0.10 * x));
+            self.cover(ui, front, &after, false, Icon::Music);
+            ui.opacity = alpha;
+        } else {
+            self.now_art(ui, a);
+        }
         ui.painter().tilt_card(start, tilt);
         let r = hit(ui, "art", a, if self.audio.is_playing() { tr("Pause") } else { tr("Play") }).0;
         if r.clicked() {
@@ -569,6 +600,9 @@ impl Desk {
                 item_title(&t.uri, &t.title)
             }
         });
+        let fade: f32 = ui.ctx.get(Id::new("stage-fade"));
+        let shift = 76. * (2. * fade - 1.).max(0.);
+        let a = a.translate(vec2(0., shift));
         let l = clamp(ui, name, if w < 360. { 22. } else { 28. }, Weight::Bold, w - 48., 2);
         // The title grows upwards, so everything under it stays put.
         ui.painter().text(vec2(a.left(), (a.top() + 72. - l.size.y).round()), &l, WHITE);
@@ -594,6 +628,8 @@ impl Desk {
             {
                 self.song_menu(ui.ctx)
             }
+            if fade >= 0.5 { return; }
+            ui.opacity *= 1. - 2. * fade;
             self.heart(ui, "stage-like", sub(a, w - 38., 36., 38., 38.), t, 1.)
         } else {
             text(ui, low, tr("Press play for Liked Songs"), 16., Weight::Regular, MUTED)
