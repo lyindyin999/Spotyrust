@@ -1309,3 +1309,20 @@ async fn covers_and_debug_info_in_settings() {
     let [text] = &copied[..] else { panic!("copied {} times", copied.len()) };
     assert!(text.starts_with(&format!("**Rustify** {}", debug_info::build())) && text.contains("- RAM: ") && !text.contains("Mira"), "{text}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "offline gallery"]
+async fn gallery_capture() {
+    let mut w = Walk::playing(NORMAL).await;
+    crate::i18n::set(crate::i18n::Language::English);
+    w.go(Route::home()).await;
+    w.save("home");
+    w.go(Route::item("spotify:album:water")).await;
+    w.save("album");
+    w.desk().expand_player();
+    w.wait().await;
+    w.save("player");
+    w.tap(Key::Char('l'));
+    w.wait().await;
+    w.save("words");
+}

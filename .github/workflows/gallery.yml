@@ -1,0 +1,48 @@
+name: Offline player gallery
+on:
+  push:
+    branches: [docs/player-gallery]
+permissions:
+  contents: read
+jobs:
+  gallery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+      RUSTIFY_FIXTURE: ${{ github.workspace }}/gallery
+      LAB_OUT: ${{ github.workspace }}/frames
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y libasound2-dev libgtk-3-dev libxdo-dev libayatana-appindicator3-dev mesa-vulkan-drivers webp imagemagick
+      - uses: Swatinem/rust-cache@v2
+      - name: Prepare offline record sleeves
+        run: |
+          mkdir -p gallery/art frames
+          i=0
+          for n in water ferry oda harbor mikro quiet juno teo rain loop p_vera p_juno p_kess p_mint p_teo p_ode arcade lime road m_road night city sun vera dawn dusk red blue pink gold mint coral; do
+            colors=(122547 391934 073944 291931 27223b 092b2b 321b17)
+            lights=(fcab76 ffa6cd 5ee5bd ff5c46 a990fa 9cebc3 ffdd9b)
+            k=$((i%7))
+            x=$((120+i*83%400))
+            y=$((170+i*43%245))
+            convert -size 640x640 gradient:"#${colors[k]}-#${lights[k]}" -fill "#${lights[k]}" -draw "circle $x,$y $((x+120)),$y" -fill "#${colors[k]}" -draw "path 'M 0,450 Q $x,$((150+i*76%480)) 640,380 L640,640 L0,640 Z'" -attenuate 0.13 +noise Gaussian -quality 91 "gallery/art/$n.jpg"
+            i=$((i+1))
+          done
+      - name: Render offline views
+        run: cargo test --locked -p rustify --features lab --bin Rustify gallery_capture -- --ignored --nocapture
+      - name: Export previews
+        run: |
+          for f in frames/*.png; do
+            cwebp -quiet -q 87 "$f" -o "$f.webp"
+            echo "FRAME $(basename "$f")"
+            base64 -w 2048 "$f.webp"
+            echo END_FRAME
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gallery
+          path: frames/*.png
