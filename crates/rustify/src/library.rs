@@ -4,6 +4,20 @@ use menus::Menu;
 use rust_glass::widgets::scroll::{scroll_offset, scroll_to, set_scroll_offset};
 use std::rc::Rc;
 
+/// One entry per view. A weak owner invalidates the indices on page replacement
+/// without keeping evicted tracks alive, even for equal-length rescans.
+pub(super) fn cached_order<K: Clone + Eq + 'static>(
+    ctx: &mut Context, id: Id, page: Option<&Arc<Page>>, key: K, build: impl FnOnce() -> Vec<usize>,
+) -> Rc<[usize]> {
+    let Some(page) = page else { return build().into() };
+    if let Some((owner, previous, rows)) = ctx.try_get::<(std::sync::Weak<Page>, K, Rc<[usize]>)>(id) {
+        if previous == key && owner.as_ptr() == Arc::as_ptr(page) { return rows; }
+    }
+    let rows: Rc<[usize]> = build().into();
+    ctx.set(id, (Arc::downgrade(page), key, rows.clone()));
+    rows
+}
+
 /// Library filters. At most four choices; none selected means everything.
 pub const KINDS: [&str; 6] = ["Playlists", "Albums", "Artists", "Podcasts", "Audiobooks", "Folders"];
 /// Height of an entry in the column: with its cover, as a line of text, and as a cover in the rail.
@@ -827,13 +841,19 @@ impl Desk {
         self.v.editing |= ui.in_rect("local-filter", sub(a, a.width() - w, 0., w, 36.), |ui| ui.add(TextEdit::new(&mut self.v.local_filter).search().hint(tr("Filter")).width(w)).focused);
         ui.space(12.);
         let q = self.v.local_filter.trim().to_lowercase();
-        let filter: Vec<Track> = if q.is_empty() {
-            vec![]
+        let order = if q.is_empty() {
+            None
         } else {
-            ts.iter().filter(|t| t.title.to_lowercase().contains(&q) || t.artist_names.to_lowercase().contains(&q)).cloned().collect()
+            let page = self.pages.get(&Route::Files).filter(|p| {
+                matches!(p.as_ref(), Page::Files(files) if std::ptr::eq(files.as_slice(), ts))
+            });
+            Some(cached_order(ui.ctx, Id::new("local-filter-order"), page, q.clone(), || {
+                ts.iter().enumerate().filter_map(|(i, t)| {
+                    (t.title.to_lowercase().contains(&q) || t.artist_names.to_lowercase().contains(&q)).then_some(i)
+                }).collect()
+            }))
         };
-        let songs = if q.is_empty() { ts } else { &filter };
-        if songs.is_empty() {
+        if ts.is_empty() || order.as_ref().is_some_and(|o| o.is_empty()) {
             let (title, hint) = if q.is_empty() {
                 (tr("No songs in these folders"), tr("Add another one, or rescan after copying music here"))
             } else {
@@ -841,7 +861,7 @@ impl Desk {
             };
             state(ui, Icon::Music, title, hint, None);
         } else {
-            self.rows(ui, Rows { name: tr("Local files"), uri: LOCAL, tracks: songs, order: None, own: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT })
+            self.rows(ui, Rows { name: tr("Local files"), uri: LOCAL, tracks: ts, order: order.as_deref(), own: None, limit: usize::MAX, art: ui.available_width() >= pages::TIGHT })
         }
     }
     fn forget_folder(&mut self, path: &str) {
@@ -1454,6 +1474,22 @@ fn group(ui: &mut Ui, s: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn order_cache_tracks_query_and_page_identity() {
+        let mut ctx = Context::new();
+        let id = Id::new("order-test");
+        let page = Arc::new(Page::Files(Vec::new()));
+        let rows = cached_order(&mut ctx, id, Some(&page), 1, || vec![2, 0]);
+        for _ in 0..120 {
+            let hit = cached_order(&mut ctx, id, Some(&page), 1, || panic!("rebuilt unchanged order"));
+            assert!(Rc::ptr_eq(&rows, &hit));
+        }
+        assert_eq!(&*cached_order(&mut ctx, id, Some(&page), 2, || vec![1]), &[1]);
+        let replacement = Arc::new(Page::Files(Vec::new()));
+        assert_eq!(&*cached_order(&mut ctx, id, Some(&replacement), 2, || vec![0]), &[0]);
+        assert_eq!(Arc::strong_count(&replacement), 1);
+    }
     #[test]
     fn library_lines_say_each_thing_once_and_hide_generated_names() {
         let line = |kind, subtitle: &str| item_line(&LibraryItem { kind, subtitle: subtitle.into(), ..Default::default() });

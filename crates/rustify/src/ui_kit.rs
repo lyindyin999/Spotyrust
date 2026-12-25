@@ -937,8 +937,9 @@ pub fn sized_spinner(ui: &mut Ui, mid: Vec2, alpha: f32, radius: f32) {
 /// Luma that all but the brightest twentieth of an RGBA picture stays below.
 fn brightest(rgba: &[u8]) -> f32 {
     let mut luma: Vec<f32> = rgba.chunks_exact(4).map(|p| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).collect();
-    luma.sort_by(f32::total_cmp);
-    luma.get(luma.len() * 19 / 20).copied().unwrap_or(0.)
+    if luma.is_empty() { return 0.; }
+    let i = luma.len() * 19 / 20;
+    *luma.select_nth_unstable_by(i, f32::total_cmp).1
 }
 struct ImageEntry {
     id: ImageId,
@@ -1051,6 +1052,14 @@ impl Art {
     /// another size appeared at minus infinity, so it does not fade in again.
     fn picture(&mut self, ctx: &Context, jobs: &Jobs, art: &ImageSet, side: f32, quality: ArtworkQuality) -> Option<(ImageId, f64, f32)> {
         let url = self.source(art, side, ctx.pixels_per_point, quality, ctx.time)?;
+        // Once the fade has finished there is no need to probe alternate sizes.
+        if let Some(e) = self.images.get_mut(&url) {
+            if ctx.time - e.born >= 1. / 5.5 {
+                e.old = false;
+                e.seen = ctx.frame;
+                return Some((e.id, e.born, e.aspect));
+            }
+        }
         let other = urls(art).filter(|u| *u != url).filter_map(|u| Some((self.images.get(&*u)?.bytes, u))).max_by_key(|x| x.0).map(|x| x.1);
         let shown = other.is_some();
         let e = if let Some(e) = self.images.get_mut(&url) {
@@ -1086,22 +1095,24 @@ impl Art {
         *self = Self::default();
     }
     pub fn trim(&mut self, ctx: &mut Context) {
-        loop {
-            let full = self.bytes > ART_BUDGET || self.images.len() > MAX_ART_IMAGES;
-            let Some(key) = self
-                .images
-                .iter()
-                .filter(|(_, e)| {
-                    (full || e.old)
-                        && ctx.frame.saturating_sub(e.seen) > 1
-                        && Some(e.blur) != self.wall
-                        && Some(e.blur) != self.previous
-                })
-                .min_by_key(|(_, e)| e.seen)
-                .map(|(key, _)| key.clone())
-            else {
-                break;
-            };
+        let full = self.bytes > ART_BUDGET || self.images.len() > MAX_ART_IMAGES;
+        let mut candidates: Vec<_> = self.images.iter()
+            .filter(|(_, e)| (full || e.old) && ctx.frame.saturating_sub(e.seen) > 1
+                && Some(e.blur) != self.wall && Some(e.blur) != self.previous)
+            .map(|(key, e)| (e.seen, key.as_str(), e.old, e.bytes)).collect();
+        if candidates.is_empty() { return; }
+        if full { candidates.sort_unstable_by_key(|entry| entry.0); }
+        let mut bytes = self.bytes;
+        let mut count = self.images.len();
+        let mut remove = Vec::new();
+        for (_, key, old, size) in candidates {
+            if old || bytes > ART_BUDGET || count > MAX_ART_IMAGES {
+                remove.push(key.to_owned());
+                bytes -= size;
+                count -= 1;
+            }
+        }
+        for key in remove {
             let e = self.images.remove(&key).unwrap();
             self.bytes -= e.bytes;
             ctx.remove_image(e.id);

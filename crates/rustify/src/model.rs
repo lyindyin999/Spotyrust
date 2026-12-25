@@ -387,21 +387,19 @@ pub fn playlist_sort_order(tracks: &[Track], setting: PlaylistSortSetting) -> Ve
         return order;
     }
     let desc = setting.desc;
+    // Normalize each string once, not once per comparison.
+    let keys: Vec<String> = match setting.key {
+        PlaylistSort::Title => tracks.iter().map(|t| t.title.to_lowercase()).collect(),
+        PlaylistSort::Artist => tracks.iter().map(|t| t.artist_names.to_lowercase()).collect(),
+        PlaylistSort::Album => tracks.iter().map(|t| t.album.as_ref().map_or("", |x| x.name.as_str()).to_lowercase()).collect(),
+        _ => Vec::new(),
+    };
     order.sort_by(|&ia, &ib| {
         let a = &tracks[ia];
         let b = &tracks[ib];
         let cmp = match setting.key {
             PlaylistSort::Custom => std::cmp::Ordering::Equal,
-            PlaylistSort::Title => a.title.to_lowercase().cmp(&b.title.to_lowercase()),
-            PlaylistSort::Artist => a
-                .artist_names
-                .to_lowercase()
-                .cmp(&b.artist_names.to_lowercase()),
-            PlaylistSort::Album => {
-                let an = a.album.as_ref().map_or("", |x| x.name.as_str());
-                let bn = b.album.as_ref().map_or("", |x| x.name.as_str());
-                an.to_lowercase().cmp(&bn.to_lowercase())
-            }
+            PlaylistSort::Title | PlaylistSort::Artist | PlaylistSort::Album => keys[ia].cmp(&keys[ib]),
             PlaylistSort::Added => {
                 return match (a.added_at.is_empty(), b.added_at.is_empty()) {
                     (true, true) => std::cmp::Ordering::Equal,

@@ -334,13 +334,19 @@ impl Desk {
 
     fn collection(&mut self, ui: &mut Ui, p: &Page) {
         let mut liked_list = false;
-        let mut order: Option<Vec<usize>> = None;
+        let mut order: Option<std::rc::Rc<[usize]>> = None;
+        let sorted = |ctx: &mut Context, desk: &Desk, tracks: &[Track], sort: PlaylistSortSetting| {
+            if sort.key == PlaylistSort::Custom || tracks.len() < 2 { return None; }
+            let owner = desk.pages.get(&desk.route).filter(|page| std::ptr::eq(page.as_ref(), p));
+            Some(library::cached_order(ctx, Id::new("playlist-order"), owner, sort,
+                || playlist_sort_order(tracks, sort)))
+        };
         let mut sort_setting: Option<PlaylistSortSetting> = None;
         if let Page::List(l) = p {
             liked_list = l.uri == LIKED || l.uri == LIKED_SONGS_URI || self.route.uri() == LIKED;
             let sort = self.playlist_sort_for(&l.uri, liked_list);
             sort_setting = Some(sort);
-            order = Some(playlist_sort_order(&l.tracks, sort));
+            order = sorted(ui.ctx, self, &l.tracks, sort);
         }
         let Some(h) = Head::of(p) else { return };
         ui.spacing = 0.;
@@ -379,7 +385,7 @@ impl Desk {
             Page::List(l) => {
                 let picked = self.playlist_sort_control(ui, &l.uri, liked_list);
                 if Some(picked) != sort_setting {
-                    order = Some(playlist_sort_order(&l.tracks, picked));
+                    order = sorted(ui.ctx, self, &l.tracks, picked);
                 }
                 ui.space(8.);
                 let art = h.rows.art && ui.available_width() >= TIGHT;
@@ -520,28 +526,28 @@ impl Desk {
     /// Play, shuffle, save and more, left-aligned in `a` (44 high).
     fn actions(&mut self, ui: &mut Ui, a: Rect, h: &Head, order: Option<&[usize]>) {
         let (name, uri, raw) = (h.rows.name, h.rows.uri, h.rows.tracks);
-        let ordered: Vec<Track>;
-        let ts: &[Track] = if let Some(o) = order {
-            ordered = o.iter().filter_map(|&i| raw.get(i).cloned()).collect();
-            &ordered
-        } else {
-            raw
+        // Materialize the playback queue only on Play or Shuffle.
+        let queue = || -> std::borrow::Cow<'_, [Track]> {
+            match order {
+                None => std::borrow::Cow::Borrowed(raw),
+                Some(o) => std::borrow::Cow::Owned(o.iter().filter_map(|&i| raw.get(i).cloned()).collect()),
+            }
         };
         let on = self.audio.is_context_active(uri);
         let mut x = 0.;
-        if !ts.is_empty() {
+        if !raw.is_empty() {
             if play(ui, "context", sub(a, 0., 0., 44., 44.), on && self.audio.is_playing(), on && self.audio.audio_loading) {
-                if on { self.toggle() } else { self.start(name, uri, ts, 0) }
+                if on { self.toggle() } else { self.start(name, uri, &queue(), 0) }
             }
             x = 58.;
             // Episodes have an order, and one song has nothing to shuffle.
-            if ts.len() > 1 && !uri.starts_with("spotify:show:") {
+            if raw.len() > 1 && !uri.starts_with("spotify:show:") {
                 if icon(ui, "random", sub(a, 54., 2., 40., 40.), Icon::Shuffle, tr("Shuffle"), on && self.audio.shuffle) {
                     if on {
                         self.toggle_shuffle_active()
                     } else {
                         self.player.set_shuffle(true);
-                        self.start(name, uri, ts, ui.ctx.frame as usize % ts.len())
+                        self.start(name, uri, &queue(), ui.ctx.frame as usize % raw.len())
                     }
                 }
                 x = 104.
