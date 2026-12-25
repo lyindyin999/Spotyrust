@@ -1,139 +1,154 @@
-# spotyrust
+<p align="center">
+  <img src="docs/spotyrust.svg" width="100%" alt="spotyrust — Native Spotify player for macOS">
+</p>
 
-**Неофициальный клиент Spotify для macOS на Rust.** Слушайте музыку через свой аккаунт Premium, открывайте очередь и следите за текстом в боковой панели, полноэкранном режиме или мини-плеере.
+<p align="center">
+  <strong>Play your library, follow the lyrics, and let the artwork fill the window.</strong><br>
+  Built in Rust for macOS 12 and later. Spotify Premium is required for streaming.
+</p>
 
-[Установка](#установка) · [Тексты песен](#тексты-песен) · [Сборка и тесты](#сборка-и-тесты) · [Решение проблем](#решение-проблем) · [Лицензии](#лицензии)
+<p align="center">
+  <a href="https://github.com/lyindyin999/Spotyrust/actions/runs/51848829346/artifacts/17873855512"><img src="docs/downloads/arm64.svg" width="174" alt="Download the Apple Silicon preview"></a>
+  &nbsp;
+  <a href="https://github.com/lyindyin999/Spotyrust/actions/runs/51848829346/artifacts/17873068518"><img src="docs/downloads/intel.svg" width="174" alt="Download the Intel Mac preview"></a>
+</p>
 
-Spotify AB не участвует в разработке. Для потокового воспроизведения нужна действующая подписка Spotify Premium. Доступность входа и каталога зависит от Spotify.
+<p align="center">
+  <sub>PREVIEW &nbsp;·&nbsp; GitHub sign-in required &nbsp;·&nbsp; <a href="https://github.com/lyindyin999/Spotyrust/archive/f52034e82a82c27d76259f7b6963a85dfe3a4676.zip">Source ZIP</a></sub>
+</p>
 
-## Возможности
+<p align="center">
+  <a href="#install">Install</a> &nbsp;·&nbsp;
+  <a href="#lyrics">Lyrics</a> &nbsp;·&nbsp;
+  <a href="#build-from-source">Build</a> &nbsp;·&nbsp;
+  <a href="#releases">Releases</a> &nbsp;·&nbsp;
+  <a href="#support">Support</a>
+</p>
 
-- Поиск треков, альбомов и исполнителей, библиотека, плейлисты и управление очередью.
-- Мини-плеер, эквалайзер, локальные файлы и управление воспроизведением через Spotify Connect.
-- Русский интерфейс при первом запуске, тёмная тема с розовым акцентом и поддержка `custom.css`.
-- Подсветка слов слева направо без изменения размера и положения букв. Во время проигрыша три точки двигаются волной. Пауза останавливает анимацию.
-- Отдельные настройки и запись в Связке ключей macOS. При переходе с другой сборки потребуется повторный вход.
+![Expanded player with artwork on the left and playback controls on the right](docs/screenshots/now-playing.webp)
 
-## Установка
+## Now playing
 
-Понадобятся Mac с macOS 12 или новее, интернет, Xcode Command Line Tools и стабильный Rust. Сборка проверялась на Apple Silicon. Работа на Intel не проверена.
+Open the cover in the bottom bar to expand the player. The current track’s artwork carries across the library, search results and playlists as a softly blurred background.
 
-1. В Терминале выполните `xcode-select -p`. Если инструменты разработчика отсутствуют, запустите `xcode-select --install` и дождитесь установки.
-2. Проверьте `cargo --version` и `rustc --version`. Если команд нет, установите Rust через [rustup](https://rustup.rs/). При наличии Homebrew сборочный скрипт также может предложить установить Rust.
-3. Скачайте проект и соберите приложение.
+- **Focus on the music.** After five seconds of inactivity during playback, the expanded player hides its controls. Move the pointer to bring them back.
+- **Follow the vocals.** Click the microphone button to see lyrics. Click a synced line to jump to it.
+- **Keep listening while you work.** Switch to the mini player or choose another playback device through Spotify Connect.
+- **Make it yours.** Browse local files, adjust the equalizer or customize the interface with `custom.css`.
+
+<details>
+<summary>More screenshots · Library and equalizer</summary>
+
+These two reference views come from the upstream Rustify project. The macOS preview uses different branding and controls.
+
+| Home | Equalizer |
+| :---: | :---: |
+| [![Home screen](docs/screenshots/home.png)](docs/screenshots/home.png) | [![Equalizer](docs/screenshots/equalizer.png)](docs/screenshots/equalizer.png) |
+
+</details>
+
+## Install
+
+1. Open **Apple menu → About This Mac**. Choose **Apple Silicon** for an M-series chip or **Intel Mac** for an Intel processor.
+2. Sign in to GitHub and use the matching button above. Unzip the download, open the DMG and drag **spotyrust.app** into **Applications**.
+3. Launch spotyrust and confirm the sign-in code on Spotify’s website. Keep the code private.
+4. Choose this Mac in the device picker to play audio locally. The interface starts in Russian. To switch to English, open Settings using the gear icon and choose **Language → English**.
+
+The preview is locally signed and has not been notarized by Apple. If macOS blocks it, review the source and build it locally. You can run spotyrust without installing the official Spotify desktop app.
+
+## Lyrics
+
+| What you see | How to read it |
+| --- | --- |
+| A moving highlight | The edge follows word or syllable timestamps when available. It holds between recorded cues. |
+| ≈ beside the provider | Some timing is estimated from nearby phrases. The highlight may drift from the vocal. |
+| Three dots | An intro, break or outro. The dots move with playback and stop on pause. |
+| Plain text | The provider supplied no timing data. |
+
+For a consistent delay, open **Settings → Lyrics**. Each **+** moves the highlight 50 ms earlier. Each **−** moves it 50 ms later. Click the value to reset it.
+
+<details>
+<summary>Add your own lyrics</summary>
+
+Copy the 22-character ID after `/track/` in a Spotify track link. In Finder, press **⌘⇧G** and open `~/Library/Application Support/spotyrust/`. Create a folder named `Lyrics` and save a UTF-8 file named after the track ID. The player checks `.ttml`, `.lrc` and `.txt` in that order. Restart the app.
+
+For local music, put the matching file beside the audio, for example `demo.lrc` next to `demo.mp3`.
+
+</details>
+
+<details>
+<summary>Lyric sources and privacy</summary>
+
+The player checks local files first. For Spotify tracks, it can request lyrics from Spotify and look up missing timing data through other providers.
+
+| Provider | Lookup data |
+| --- | --- |
+| [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) | Spotify track ID |
+| LyricsPlus | Title, artist, duration and album when available |
+| [LRCLIB](https://lrclib.net/docs) | Track metadata |
+
+External lyric providers do not receive audio or Spotify access tokens. Local audio files use local lyrics only. When playing on this Mac, the player can use changes in audio level to estimate pauses. This is less reliable over loud accompaniment and is disabled for remote Connect playback.
+
+</details>
+
+## Build from source
+
+Install the Apple command line tools with `xcode-select --install` and stable Rust from [rustup](https://rustup.rs/). The commands below reproduce the preview shown above. The default branch currently contains an earlier player.
 
 ```bash
-git clone https://github.com/lyindyin999/spotyrust.git
+git clone https://github.com/lyindyin999/Spotyrust.git spotyrust
 cd spotyrust
+git switch --detach f52034e82a82c27d76259f7b6963a85dfe3a4676
 bash Build.command
 ```
 
-Если вы скачали ZIP через **Code → Download ZIP**, распакуйте его и откройте `Build.command` в корне проекта. При первом запуске Cargo скачает зависимости.
+Copy `dist/macos/spotyrust.app` to **Applications**. To update, quit the app and replace it with a newer build.
 
-4. После сборки перетащите `dist/macos/spotyrust.app` в «Программы». Приложение подписано локально и не проходит нотариальное заверение Apple.
-5. Откройте **spotyrust**, начните вход и подтвердите код на странице Spotify в браузере. Никому не передавайте код входа.
-6. Включите трек и нажмите на значок микрофона. Нажатие на строку синхронизированного текста в основной панели перематывает трек к этой строке.
-
-### Обновление
-
-Закройте приложение. Если проект клонирован через Git, выполните в его папке следующие команды.
+<details>
+<summary>Developer commands and project layout</summary>
 
 ```bash
-git pull --ff-only
-bash Build.command
-```
+# Run workspace tests
+cargo test --locked --workspace
 
-Замените приложение в «Программах». Для установки из ZIP повторите сборку из свежего архива. Встроенное обновление из репозитория Rustify отключено на macOS.
-
-## Тексты песен
-
-| Что видно | Как это работает |
-| --- | --- |
-| Заливка слова | При наличии меток начала и конца плеер следует времени слова или слога. Между метками заливка замирает. |
-| Знак ≈ около источника | Часть меток рассчитана по длине фраз, соседним строкам и повторам. Возможны расхождения с вокалом. |
-| Три точки | Вступление, проигрыш или концовка. Автоматический порог паузы составляет 750 мс. При уменьшении движения точки неподвижны. |
-| Обычный текст | У источника нет разметки времени. |
-
-Если подсветка постоянно отстаёт, откройте **Настройки → Текст песни → Коррекция синхронизации**. Кнопка «+» сдвигает текст на 50 мс раньше, «−» на 50 мс позже. Нажатие на число возвращает 0 мс. Если задержка меняется внутри песни, попробуйте файл TTML с метками слогов.
-
-### Свой текст
-
-1. Скопируйте ссылку на трек Spotify. Возьмите 22 символа после `/track/` до знака `?`.
-2. В Finder нажмите **⌘⇧G** и откройте `~/Library/Application Support/spotyrust/`. Создайте папку `Lyrics`, если её ещё нет.
-3. Сохраните туда UTF-8 файл с именем из ID трека и расширением `.ttml`, `.lrc` или `.txt`. Приоритет соответствует этому порядку.
-4. Перезапустите плеер. Для локального аудио положите рядом одноимённый файл, например `demo.lrc` рядом с `demo.mp3`.
-
-Пример LRC с паузой между строками
-
-```text
-[00:03.00]За окном уже светло
-[00:05.50]
-[00:10.00]Город просыпается
-```
-
-### Источники и приватность
-
-Сначала плеер проверяет локальную разметку и запрашивает текст Spotify, если файла нет. Для треков Spotify без подробных меток он может обратиться к внешним источникам.
-
-| Сервис | Какие данные получает |
-| --- | --- |
-| [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) через raw.githubusercontent.com | ID трека Spotify |
-| LyricsPlus на `lyricsplus.prjktla.my.id` | Название, исполнитель, альбом при наличии и длительность |
-| [LRCLIB](https://lrclib.net/docs) | Метаданные песни для поиска недостающего текста |
-
-AMLL и LyricsPlus опрашиваются параллельно. Плеер берёт первый подходящий ответ. Доступность сервисов и точность разметки зависят от записи. Для локального аудио внешний поиск отключён.
-
-При воспроизведении на этом Mac плеер оценивает затихания звука для фрагментов без конечных меток. Аккомпанемент может мешать оценке. При управлении другим устройством через Connect этот анализ отключён. Поиск текста не отправляет аудио или токен Spotify сторонним поставщикам текстов.
-
-Пользовательские настройки находятся в `~/Library/Application Support/spotyrust/`. Не добавляйте эту папку в Git. Перед отправкой отчётов удаляйте коды входа, данные сессий и личные пути.
-
-## Сборка и тесты
-
-Выполняйте команды из корня проекта. Обычная сборка оптимизирована для процессора текущего Mac. Для переноса на другой Mac той же архитектуры используйте сборку без `target-cpu=native`.
-
-```bash
-# Приложение без оптимизации под конкретный процессор
-CI=true bash Build.command
-
-# Образ DMG для текущей архитектуры
+# Package a DMG for this architecture without CPU-specific tuning
 CI=true APP_ONLY=0 bash Build.command
 
-# Тесты разметки, анимации, перемотки и пауз
-cargo test --release --locked -p rustify --bin Rustify -- lyrics song_text verse:: cue_sheet vocal_clock
-
-# Проверка локальной подписи после сборки
+# Verify the local signature
 codesign --verify --deep --strict --verbose dist/macos/spotyrust.app
 ```
 
-Графические тесты с пометкой `ignored` требуют доступного графического адаптера. Автотесты разметки не проверяют вход в Spotify и доступность внешних сервисов.
+Graphics tests marked as ignored need a compatible GPU. Automated tests do not verify live Spotify sign-in or lyric availability.
 
-В GitHub Actions предусмотрена ручная сборка **spotyrust macOS → Run workflow**. Результат сохраняется в артефакте `spotyrust-macOS`. Публикация релиза автоматически не запускается.
-
-### Структура проекта
-
-| Путь | Назначение |
+| Directory | Purpose |
 | --- | --- |
-| [crates/rustify](crates/rustify) | Интерфейс, мини-плеер, поиск и отрисовка текстов |
-| [crates/rustify-player](crates/rustify-player) | Управление воспроизведением |
-| [crates/rustify-audio](crates/rustify-audio) | Аудиовывод, эквалайзер и анализ уровня звука |
-| [crates/rustify-core](crates/rustify-core) | Авторизация, каталог и данные Spotify |
-| [crates/rustify-proto](crates/rustify-proto) | Типы протокола |
-| [crates/rustify-cli](crates/rustify-cli) | Командная строка |
-| [vendor](vendor) | Локальные версии зависимостей |
-| [scripts](scripts) | Упаковка и вспомогательные сценарии |
+| [rustify](crates/rustify) | Desktop interface, library, mini player and lyrics |
+| [spotyrust-lyrics](https://github.com/lyindyin999/Spotyrust/tree/f52034e82a82c27d76259f7b6963a85dfe3a4676/crates/spotyrust-lyrics) | Preview timing engine |
+| [rustify-player](crates/rustify-player) | Playback and queue |
+| [rustify-audio](crates/rustify-audio) | Output, equalizer and level analysis |
+| [rustify-core](crates/rustify-core) | Sign-in, catalog and Spotify data |
+| [rustify-proto](crates/rustify-proto) | Protocol types |
+| [rustify-cli](crates/rustify-cli) | Command-line client |
+| [scripts](scripts) | Packaging tools |
 
-## Решение проблем
+</details>
 
-- **Сборка не видит Cargo.** Откройте новое окно Терминала после установки Rust и проверьте `cargo --version`.
-- **Трек играет на другом устройстве.** Выберите этот Mac в списке устройств воспроизведения.
-- **Текст отсутствует.** Повторите запрос или добавьте локальный файл. У другой версии песни могут отличаться длительность и разметка.
-- **Точки неподвижны.** Проверьте, идёт ли воспроизведение и не включено ли уменьшение движения.
-- **Сборка не запускается на другом Mac.** Соберите приложение на целевой машине и проверьте архитектуру командой `uname -m`.
+## Releases
 
-При описании ошибки укажите версию macOS, архитектуру, шаги воспроизведения и ожидаемый результат. Для ошибки в тексте добавьте ссылку на песню, источник разметки и время расхождения.
+**[Preview f52034e](https://github.com/lyindyin999/Spotyrust/actions/runs/51848829346)** · [Release notes](RELEASE_NOTES.md) · [GitHub Releases](https://github.com/lyindyin999/Spotyrust/releases)
 
-## Лицензии
+The download buttons point to temporary GitHub Actions artifacts scheduled to expire on March 25, 2027. If a link expires, [build the same revision](#build-from-source). No stable release has been published yet.
 
-Исходный клиент и интерфейс созданы Rustify contributors. Сохранены [лицензия MIT](LICENSE), [исходное описание Rustify](UPSTREAM.md) и уведомления зависимостей. Инструкции по установке и обновлению в документации Rustify относятся к исходному проекту.
+## Support
 
-Для части встроенных ресурсов действуют отдельные условия [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). Происхождение и условия приведены в [NOTICE.md](crates/rustify-core/src/playplay/data/NOTICE.md). Список изменений этой сборки находится в [RELEASE_NOTES.md](RELEASE_NOTES.md).
+If a track plays elsewhere, select this Mac in the device picker. If the lyrics drift during a song, check that the recording matches the lyric file. For missing build tools, open a new Terminal window and run `cargo --version`.
+
+[Report an issue](https://github.com/lyindyin999/Spotyrust/issues/new) with your macOS version, chip, build and steps to reproduce. For timing issues, include a track link, lyric provider and timestamp. Remove sign-in codes, session data and personal paths before posting.
+
+## Credits and license
+
+spotyrust is an independent project and is not affiliated with Spotify AB.
+
+[MIT license](LICENSE) · [Upstream credits](UPSTREAM.md) · [Third-party notices](crates/rustify-core/src/playplay/data/NOTICE.md)
+
+Some bundled assets have separate [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) terms.

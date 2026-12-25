@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="296" viewBox="0 0 1280 296" role="img" aria-label="spotyrust — Native Spotify player for macOS">
+<defs>
+<linearGradient id="bg"><stop stop-color="#0b1010"/><stop offset="1" stop-color="#102c22"/></linearGradient>
+<linearGradient id="ink"><stop stop-color="#87fbb8" stop-opacity="0"/><stop offset=".52" stop-color="#3cec86"/><stop offset="1" stop-color="#b9ffcf"/></linearGradient>
+<clipPath id="frame"><rect width="1280" height="296" rx="32"/></clipPath>
+</defs>
+<g clip-path="url(#frame)">
+<rect width="1280" height="296" fill="url(#bg)"/>
+<g fill="none" stroke="url(#ink)" stroke-width="1.5">
+<path opacity="0.19" d="M614 212 C705 300 760 -126 927 126 S1150 333 1320 65"/>
+<path opacity="0.21" d="M614 210 C705 294 760 -117 927 129 S1150 322 1320 69"/>
+<path opacity="0.23" d="M614 208 C705 288 760 -108 927 132 S1150 311 1320 73"/>
+<path opacity="0.24" d="M614 206 C705 282 760 -99 927 135 S1150 300 1320 77"/>
+<path opacity="0.26" d="M614 204 C705 276 760 -90 927 138 S1150 289 1320 81"/>
+<path opacity="0.28" d="M614 202 C705 270 760 -81 927 141 S1150 278 1320 85"/>
+<path opacity="0.30" d="M614 200 C705 264 760 -72 927 144 S1150 267 1320 89"/>
+<path opacity="0.32" d="M614 198 C705 258 760 -63 927 147 S1150 256 1320 93"/>
+<path opacity="0.33" d="M614 196 C705 252 760 -54 927 150 S1150 245 1320 97"/>
+<path opacity="0.35" d="M614 194 C705 246 760 -45 927 153 S1150 234 1320 101"/>
+<path opacity="0.37" d="M614 192 C705 240 760 -36 927 156 S1150 223 1320 105"/>
+<path opacity="0.39" d="M614 190 C705 234 760 -27 927 159 S1150 212 1320 109"/>
+<path opacity="0.41" d="M614 188 C705 228 760 -18 927 162 S1150 201 1320 113"/>
+<path opacity="0.42" d="M614 186 C705 222 760 -9 927 165 S1150 190 1320 117"/>
+<path opacity="0.44" d="M614 184 C705 216 760 0 927 168 S1150 179 1320 121"/>
+<path opacity="0.46" d="M614 182 C705 210 760 9 927 171 S1150 168 1320 125"/>
+<path opacity="0.48" d="M614 180 C705 204 760 18 927 174 S1150 157 1320 129"/>
+<path opacity="0.50" d="M614 178 C705 198 760 27 927 177 S1150 146 1320 133"/>
+<path opacity="0.51" d="M614 176 C705 192 760 36 927 180 S1150 135 1320 137"/>
+<path opacity="0.53" d="M614 174 C705 186 760 45 927 183 S1150 124 1320 141"/>
+<path opacity="0.55" d="M614 172 C705 180 760 54 927 186 S1150 113 1320 145"/>
+<path opacity="0.57" d="M614 170 C705 174 760 63 927 189 S1150 102 1320 149"/>
+<path opacity="0.59" d="M614 168 C705 168 760 72 927 192 S1150 91 1320 153"/>
+<path opacity="0.60" d="M614 166 C705 162 760 81 927 195 S1150 80 1320 157"/>
+<path opacity="0.62" d="M614 164 C705 156 760 90 927 198 S1150 69 1320 161"/>
+<path opacity="0.64" d="M614 162 C705 150 760 99 927 201 S1150 58 1320 165"/>
+<path opacity="0.66" d="M614 160 C705 144 760 108 927 204 S1150 47 1320 169"/>
+<path opacity="0.68" d="M614 158 C705 138 760 117 927 207 S1150 36 1320 173"/>
+<path opacity="0.69" d="M614 156 C705 132 760 126 927 210 S1150 25 1320 177"/>
+<path opacity="0.71" d="M614 154 C705 126 760 135 927 213 S1150 14 1320 181"/>
+<path opacity="0.73" d="M614 152 C705 120 760 144 927 216 S1150 3 1320 185"/>
+<path opacity="0.75" d="M614 150 C705 114 760 153 927 219 S1150 -8 1320 189"/>
+<path opacity="0.77" d="M614 148 C705 108 760 162 927 222 S1150 -19 1320 193"/>
+<path opacity="0.78" d="M614 146 C705 102 760 171 927 225 S1150 -30 1320 197"/>
+</g>
+<g transform="translate(60 77) scale(.139)">
+  <circle cx="512" cy="512" r="458" fill="#1ed760"/>
+  <g fill="none" stroke="#101412" stroke-linecap="round">
+    <path stroke-width="103" d="M715 338 C600 260 327 252 327 388 C327 522 699 460 699 617 C699 763 431 767 304 675"/>
+    <path stroke-width="32" d="M345 213 C454 152 642 161 762 244"/>
+    <path stroke-width="32" d="M260 770 C385 861 570 876 680 814"/>
+  </g>
+</g>
+<g font-family="Arial, Helvetica, sans-serif"><text x="226" y="160" fill="#f3f8f5" font-size="90" font-weight="700" letter-spacing="-4">spotyrust</text>
+<text x="231" y="210" font-size="25" fill="#b9d1c5">Native Spotify player for macOS</text></g></g></svg>
