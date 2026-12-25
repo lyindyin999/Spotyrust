@@ -71,6 +71,10 @@ bash Build.command
 [00:10.00]Город просыпается
 ```
 
+### Кэш разметки
+
+Плеер сохраняет проверенные ответы AMLL и LyricsPlus на 24 часа в `~/Library/Application Support/spotyrust/LyricsCache-v1/`. Для каждого источника предусмотрено 64 ячейки до 1 МиБ. Кэш содержит тексты и идентификаторы треков. Чтобы очистить его, закройте приложение и удалите эту папку. Файлы в `Lyrics/` имеют приоритет.
+
 ### Источники и приватность
 
 Сначала плеер проверяет локальную разметку и запрашивает текст Spotify, если файла нет. Для треков Spotify без подробных меток он может обратиться к внешним источникам.
@@ -97,6 +101,8 @@ CI=true bash Build.command
 
 # Образ DMG для текущей архитектуры
 CI=true APP_ONLY=0 bash Build.command
+
+cargo test --locked -p spotyrust-lyrics
 
 # Тесты разметки, анимации, перемотки и пауз
 cargo test --release --locked -p rustify --bin Rustify -- lyrics song_text verse:: cue_sheet vocal_clock

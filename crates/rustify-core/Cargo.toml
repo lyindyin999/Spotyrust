@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+spotyrust-lyrics = { path = "../spotyrust-lyrics" }
 rustify-proto = { path = "../rustify-proto" }
 rustify-audio = { path = "../rustify-audio" }
 serde.workspace = true

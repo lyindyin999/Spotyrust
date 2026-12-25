@@ -496,18 +496,21 @@ impl Desk {
         region(ctx, "stage", area.translate(vec2(0., 12. * (1. - t))), |ui| {
             ui.opacity = t;
             let a = ui.available();
-            if icon(ui, "down", sub(a, 0., 0., 40., 40.), Icon::ChevronDown, tr("Close player"), false) {
+            let fade: f32 = ui.ctx.get(Id::new("stage-fade"));
+            ui.opacity = t * (1. - fade);
+            if fade < 0.995 && icon(ui, "down", sub(a, 0., 0., 40., 40.), Icon::ChevronDown, tr("Close player"), false) {
                 self.v.expanded = false;
                 self.v.fullscreen = false
             }
             let (label, uri) = (self.audio.context_label.clone(), self.audio.context_uri.clone());
-            if !label.is_empty() && link_text_ex(ui, "from", sub(a, 48., 0., a.width() - 96., 40.), &self.source_line(), 14., Weight::Medium, MUTED).0 && !uri.is_empty() {
+            if fade < 0.995 && !label.is_empty() && link_text_ex(ui, "from", sub(a, 48., 0., a.width() - 96., 40.), &self.source_line(), 14., Weight::Medium, MUTED).0 && !uri.is_empty() {
                 self.v.expanded = false;
                 self.open(ui.ctx, &uri)
             }
+            ui.opacity = t;
             let b = Rect { min: a.min + vec2(0., 52.), max: a.max - vec2(0., 12.) };
             let (w, h) = (b.width(), b.height());
-            let gap = if w < 760. { 28. } else { 48. };
+            let gap = (28. + (w - 560.) * 0.06).clamp(28., 48.);
             if words && w < 560. {
                 // No room for both: the words take the place of the cover.
                 let deck = w.min(480.);
@@ -518,7 +521,7 @@ impl Desk {
             } else if words || w < 560. {
                 let col = if words { (w * 0.36).clamp(256., 400.) } else { w };
                 let z = col.min(h - DECK - 24.).max(80.);
-                let top = (h - z - 24. - DECK) * 0.5;
+                let top = (h - z - 24. - DECK) * 0.5 + 84. * fade;
                 self.stage_art(ui, sub(b, if words { 0. } else { (col - z) * 0.5 }, top, z, z));
                 self.deck(ui, sub(b, 0., top + z + 8., col, DECK));
                 if let (Some(t), true) = (&playing, words) {
@@ -547,7 +550,38 @@ impl Desk {
     }
     /// The artwork of the big player: a press plays or pauses.
     fn stage_art(&mut self, ui: &mut Ui, a: Rect) {
-        self.now_art(ui, a);
+        let tilt: Vec2 = ui.ctx.get(Id::new("stage-tilt"));
+        let origin: Rect = ui.ctx.get(Id::new("stage-origin"));
+        let motion = !ui.ctx.theme.reduce_motion && !self.extra.reduce && self.v.stage.mode == 0;
+        let a = if motion && origin.width() > 0. && ui.opacity < 1. {
+            let t = ui.opacity;
+            Rect::from_center_size(origin.center() + (a.center() - origin.center()) * t,
+                origin.size() + (a.size() - origin.size()) * t)
+        } else { a };
+        let start = ui.painter().shape_count();
+        let video = self.extra.canvas && !self.movie.frames.is_empty()
+            && self.audio.now_playing.as_ref().is_some_and(|song| song.uri == self.movie.uri);
+        let x = if motion && !video && self.v.bar_old.is_some() {
+            phase(ui.ctx.time, self.v.bar_since, 0.52)
+        } else { 1. };
+        if let Some((old, song)) = self.v.bar_old.as_ref().zip(self.audio.now_playing.as_ref())
+            .filter(|(old, song)| x < 1. && song.narration.is_none() && old.narration.is_none())
+        {
+            ui.ctx.request_repaint();
+            let (before, after) = (old.art.clone(), song.art.clone());
+            let alpha = ui.opacity;
+            let blend = x * x * (3. - 2. * x);
+            ui.opacity = alpha * (1. - blend);
+            let back = Rect::from_center_size(a.center(), a.size() * (1. - 0.18 * x));
+            self.cover(ui, back, &before, false, Icon::Music);
+            ui.opacity = alpha * blend;
+            let front = Rect::from_center_size(a.center(), a.size() * (0.90 + 0.10 * x));
+            self.cover(ui, front, &after, false, Icon::Music);
+            ui.opacity = alpha;
+        } else {
+            self.now_art(ui, a);
+        }
+        ui.painter().tilt_card(start, tilt);
         let r = hit(ui, "art", a, if self.audio.is_playing() { tr("Pause") } else { tr("Play") }).0;
         if r.clicked() {
             self.toggle()
@@ -566,7 +600,15 @@ impl Desk {
                 item_title(&t.uri, &t.title)
             }
         });
-        let l = clamp(ui, name, if w < 360. { 22. } else { 28. }, Weight::Bold, w - 48., 2);
+        let fade: f32 = ui.ctx.get(Id::new("stage-fade"));
+        let title_size = (22. + (w - 280.) / 32.).clamp(22., 27.);
+        let l = clamp(ui, name, title_size, Weight::Bold, (w - 48.).max(1.), 2);
+        // Centre the visible title and artist together when the controls recede.
+        let u = (2. * fade - 1.).clamp(0., 1.);
+        let stacked = ui.available().width() < 560.;
+        let offset = if stacked { -16. } else { DECK * 0.5 + 16. - (172. - l.size.y) * 0.5 };
+        let shift = offset * u * u * (3. - 2. * u);
+        let a = a.translate(vec2(0., shift));
         // The title grows upwards, so everything under it stays put.
         ui.painter().text(vec2(a.left(), (a.top() + 72. - l.size.y).round()), &l, WHITE);
         let low = sub(a, 0., 76., w, 24.);
@@ -591,7 +633,9 @@ impl Desk {
             {
                 self.song_menu(ui.ctx)
             }
-            self.heart(ui, "stage-like", sub(a, w - 38., 36., 38., 38.), t, 1.)
+            if fade >= 0.5 { return; }
+            ui.opacity *= 1. - 2. * fade;
+            self.heart(ui, "stage-like", sub(a, w - 36., (54. - l.size.y * 0.5).round(), 36., 36.), t, 1.)
         } else {
             text(ui, low, tr("Press play for Liked Songs"), 16., Weight::Regular, MUTED)
         }
@@ -600,8 +644,8 @@ impl Desk {
         } else {
             self.progress(ui, sub(a, -4., 112., w + 8., 32.));
         }
-        self.transport(ui, vec2(a.center().x, a.top() + 176.), if w < 300. { 0.9 } else { 1.1 });
-        let y = 220.;
+        self.transport(ui, vec2(a.center().x, a.top() + 176.), (w / 300.).clamp(0.82, 1.06));
+        let y = DECK - 36.;
         self.volume(ui, sub(a, -6., y + 1., (w - 128.).min(170.), 34.));
         let words = self.v.stage.mode == 1;
         if icon(ui, "stage-words", sub(a, w - 108., y, 36., 36.), Icon::Lyrics, tr("Lyrics"), words) {

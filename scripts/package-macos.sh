@@ -20,7 +20,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 install -m 755 "$BIN" "$APP/Contents/MacOS/spotyrust"
 install -m 755 "$CLI" "$APP/Contents/MacOS/rustify-cli"
-install -m 644 "$ROOT/assets/rustify.icns" "$APP/Contents/Resources/rustify.icns"
+install -m 644 "$ROOT/assets/spotyrust.icns" "$APP/Contents/Resources/spotyrust.icns"
 install -m 644 "$ROOT/README.md" "$APP/Contents/Resources/README.md" 2>/dev/null || true
 
 cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
@@ -37,7 +37,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
     <key>CFBundleExecutable</key>
     <string>spotyrust</string>
     <key>CFBundleIconFile</key>
-    <string>rustify.icns</string>
+    <string>spotyrust.icns</string>
     <key>CFBundleIdentifier</key>
     <string>local.spotyrust.player</string>
     <key>CFBundleInfoDictionaryVersion</key>

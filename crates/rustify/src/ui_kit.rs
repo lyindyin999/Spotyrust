@@ -937,8 +937,9 @@ pub fn sized_spinner(ui: &mut Ui, mid: Vec2, alpha: f32, radius: f32) {
 /// Luma that all but the brightest twentieth of an RGBA picture stays below.
 fn brightest(rgba: &[u8]) -> f32 {
     let mut luma: Vec<f32> = rgba.chunks_exact(4).map(|p| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).collect();
-    luma.sort_by(f32::total_cmp);
-    luma.get(luma.len() * 19 / 20).copied().unwrap_or(0.)
+    if luma.is_empty() { return 0.; }
+    let i = luma.len() * 19 / 20;
+    *luma.select_nth_unstable_by(i, f32::total_cmp).1
 }
 struct ImageEntry {
     id: ImageId,
@@ -969,6 +970,7 @@ pub struct Art {
     /// When, and whether the server said that there is no such picture.
     failed: HashMap<String, (f64, bool)>,
     wall: Option<ImageId>,
+    wall_light: f32,
     previous: Option<ImageId>,
     since: f64,
 }
@@ -984,6 +986,27 @@ fn url_hash(url: &str) -> u64 {
 fn urls(art: &ImageSet) -> impl Iterator<Item = Cow<'_, str>> {
     art.sources.iter().map(|s| Cow::Borrowed(s.url.as_str())).chain(art.best_url().map(Cow::Owned))
 }
+// The bundled theme uses opaque fallback colors. Once playback artwork
+// is available those colors should sit underneath it, not hide it.
+fn wallpaper_alpha(explicit: Option<f32>, solid_bg: bool, track: bool) -> f32 {
+    // Playback artwork is the base layer, including for previously saved themes.
+    if track { return 1.; }
+    match explicit {
+        Some(opacity) => opacity.clamp(0., 1.),
+        None if solid_bg => 0.,
+        None => 1.,
+    }
+}
+
+#[test]
+fn playback_art_is_always_visible_even_with_legacy_css() {
+    assert_eq!(wallpaper_alpha(None, true, true), 1.);
+    assert_eq!(wallpaper_alpha(None, true, false), 0.);
+    assert_eq!(wallpaper_alpha(None, false, true), 1.);
+    assert_eq!(wallpaper_alpha(Some(0.), true, true), 1.);
+    assert_eq!(wallpaper_alpha(Some(0.35), true, true), 1.);
+}
+
 impl Art {
     /// The file for a cover whose longer side is `side` points.
     fn source(&self, art: &ImageSet, side: f32, ppp: f32, quality: ArtworkQuality, now: f64) -> Option<String> {
@@ -1029,6 +1052,14 @@ impl Art {
     /// another size appeared at minus infinity, so it does not fade in again.
     fn picture(&mut self, ctx: &Context, jobs: &Jobs, art: &ImageSet, side: f32, quality: ArtworkQuality) -> Option<(ImageId, f64, f32)> {
         let url = self.source(art, side, ctx.pixels_per_point, quality, ctx.time)?;
+        // Once the fade has finished there is no need to probe alternate sizes.
+        if let Some(e) = self.images.get_mut(&url) {
+            if ctx.time - e.born >= 1. / 5.5 {
+                e.old = false;
+                e.seen = ctx.frame;
+                return Some((e.id, e.born, e.aspect));
+            }
+        }
         let other = urls(art).filter(|u| *u != url).filter_map(|u| Some((self.images.get(&*u)?.bytes, u))).max_by_key(|x| x.0).map(|x| x.1);
         let shown = other.is_some();
         let e = if let Some(e) = self.images.get_mut(&url) {
@@ -1064,22 +1095,24 @@ impl Art {
         *self = Self::default();
     }
     pub fn trim(&mut self, ctx: &mut Context) {
-        loop {
-            let full = self.bytes > ART_BUDGET || self.images.len() > MAX_ART_IMAGES;
-            let Some(key) = self
-                .images
-                .iter()
-                .filter(|(_, e)| {
-                    (full || e.old)
-                        && ctx.frame.saturating_sub(e.seen) > 1
-                        && Some(e.blur) != self.wall
-                        && Some(e.blur) != self.previous
-                })
-                .min_by_key(|(_, e)| e.seen)
-                .map(|(key, _)| key.clone())
-            else {
-                break;
-            };
+        let full = self.bytes > ART_BUDGET || self.images.len() > MAX_ART_IMAGES;
+        let mut candidates: Vec<_> = self.images.iter()
+            .filter(|(_, e)| (full || e.old) && ctx.frame.saturating_sub(e.seen) > 1
+                && Some(e.blur) != self.wall && Some(e.blur) != self.previous)
+            .map(|(key, e)| (e.seen, key.as_str(), e.old, e.bytes)).collect();
+        if candidates.is_empty() { return; }
+        if full { candidates.sort_unstable_by_key(|entry| entry.0); }
+        let mut bytes = self.bytes;
+        let mut count = self.images.len();
+        let mut remove = Vec::new();
+        for (_, key, old, size) in candidates {
+            if old || bytes > ART_BUDGET || count > MAX_ART_IMAGES {
+                remove.push(key.to_owned());
+                bytes -= size;
+                count -= 1;
+            }
+        }
+        for key in remove {
             let e = self.images.remove(&key).unwrap();
             self.bytes -= e.bytes;
             ctx.remove_image(e.id);
@@ -1144,20 +1177,34 @@ impl Art {
         self.trim(ctx);
         ctx.request_repaint()
     }
+    // Request a backdrop even when the current route has no visible cover.
+    pub fn ensure_wallpaper(&mut self, ctx: &Context, jobs: &Jobs, art: &ImageSet) {
+        if urls(art).any(|url| self.images.contains_key(url.as_ref()) || self.pending.contains(url.as_ref())) {
+            return;
+        }
+        if let Some(url) = art.pick(80) {
+            self.request(ctx, jobs, url);
+        }
+    }
+
     /// `light` is the brightest the picture may get behind text, from 0 to 255.
-    pub fn wallpaper(&mut self, ctx: &mut Context, art: Option<&ImageSet>, g: ImageId, color: u32, light: f32) {
+    pub fn wallpaper(&mut self, ctx: &mut Context, art: Option<&ImageSet>, g: ImageId, color: u32, light: f32, track: bool) {
         let id = art.and_then(|art| {
             urls(art).find_map(|u| {
                 self.images.get_mut(&*u).map(|e| {
                     e.seen = ctx.frame;
-                    e.blur
+                    (e.blur, e.light)
                 })
             })
         });
-        let next = if art.is_none() {
+        let next = if let Some((blur, light)) = id {
+            self.wall_light = light;
+            Some(blur)
+        } else if art.is_none() {
+            self.wall_light = 0.;
             None
         } else {
-            id.or(self.wall)
+            self.wall
         };
         if next != self.wall {
             self.previous = self.wall;
@@ -1178,11 +1225,7 @@ impl Art {
         let solid_custom_bg = theme.has_custom_bg()
             && theme.bg_top.map_or(true, |c| c.a >= 0.99)
             && theme.bg_bottom.map_or(true, |c| c.a >= 0.99);
-        let wall_alpha = match theme.wallpaper_opacity {
-            Some(op) => op.clamp(0., 1.),
-            None if solid_custom_bg => 0.,
-            None => 1.,
-        };
+        let wall_alpha = wallpaper_alpha(theme.wallpaper_opacity, solid_custom_bg, track);
         if theme.has_custom_bg()
             || self.wall.is_none()
             || (self.previous.is_none() && t < 1.)
@@ -1191,8 +1234,9 @@ impl Art {
             background(ctx, g, color)
         }
         let s = ctx.screen;
+        let tilt: Vec2 = ctx.get(Id::new("stage-tilt"));
         let mut p = ctx.background();
-        let uv = rect(0.03, 0.06, 0.94, 0.88);
+        let uv = rect(0.03 + tilt.x * 0.009, 0.06 + tilt.y * 0.012, 0.94, 0.88);
         if wall_alpha > 0.001 {
             if let Some(old) = self.previous {
                 p.image(
@@ -1213,7 +1257,7 @@ impl Art {
                 )
             }
             if self.wall.is_some() || self.previous.is_some() {
-                let ov = theme.bg_overlay_opacity.unwrap_or(1.);
+                let ov = if track { 1. } else { theme.bg_overlay_opacity.unwrap_or(1.) };
                 p.gradient(
                     s,
                     0.,
@@ -1223,7 +1267,7 @@ impl Art {
                 );
                 drop(p);
                 // Bright covers get a second veil, as strong as grey text needs, that moves with the crossfade.
-                let bright = self.images.values().filter(|e| Some(e.blur) == self.wall).map(|e| e.light).fold(0., f32::max);
+                let bright = self.wall_light;
                 let bright = ctx.animate(Id::new("wall-light"), bright, Tuning::SMOOTH);
                 let veil = |kept: f32| {
                     Color::hex(0x080714)
@@ -1498,6 +1542,31 @@ mod tests {
     }
     fn pixels() -> (u32, u32, Vec<u8>, u32, Vec<u8>) {
         (1, 1, vec![0; 4], 7, vec![0; 80 * 80 * 4])
+    }
+
+    #[test]
+    fn playback_wallpaper_reuses_blur_and_switches_when_ready() {
+        let mut ctx = Context::new();
+        let mut art = Art::default();
+        let g = glow(&mut ctx);
+        let first = listed(&[("1e02", Some(300))]);
+        let second = listed(&[("4851", Some(64))]);
+        let a = first.pick(80).unwrap();
+        let b = second.pick(80).unwrap();
+        art.insert(&mut ctx, a.clone(), Ok(pixels()));
+        for color in [0x113355, 0x551122, 0x000000] {
+            art.wallpaper(&mut ctx, Some(&first), g, color, 54., true);
+            assert_eq!(art.wall, Some(art.images[&a].blur));
+        }
+        art.wallpaper(&mut ctx, Some(&second), g, 0, 54., true);
+        assert_eq!(art.wall, Some(art.images[&a].blur));
+        assert_eq!(art.wall_light, art.images[&a].light);
+        art.insert(&mut ctx, b.clone(), Ok(pixels()));
+        art.wallpaper(&mut ctx, Some(&second), g, 0, 54., true);
+        assert_eq!(art.wall, Some(art.images[&b].blur));
+        art.wallpaper(&mut ctx, None, g, 0, 54., false);
+        assert!(art.wall.is_none());
+        assert_eq!(art.wall_light, 0.);
     }
 
     #[test]

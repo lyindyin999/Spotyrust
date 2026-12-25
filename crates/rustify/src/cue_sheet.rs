@@ -1,59 +1,6 @@
 // Bounded TTML reader for Apple-style timed spans. No DTD, external entities
 // or network access from XML. Ignore translations, romanisation and backing vocals.
 use super::lyrics::{LyricLine, Lyrics, Syllable};
-use std::ffi::{c_int, c_void, CStr};
-type Ptr = *mut c_void;
-#[link(name = "xml2")]
-extern "C" {
-    fn xmlReaderForMemory(
-        data: *const u8,
-        len: c_int,
-        url: *const u8,
-        encoding: *const u8,
-        options: c_int,
-    ) -> Ptr;
-    fn xmlFreeTextReader(p: Ptr);
-    fn xmlTextReaderRead(p: Ptr) -> c_int;
-    fn xmlTextReaderDepth(p: Ptr) -> c_int;
-    fn xmlTextReaderNodeType(p: Ptr) -> c_int;
-    fn xmlTextReaderIsEmptyElement(p: Ptr) -> c_int;
-    fn xmlTextReaderConstLocalName(p: Ptr) -> *const i8;
-    fn xmlTextReaderConstValue(p: Ptr) -> *const i8;
-    fn xmlTextReaderMoveToAttribute(p: Ptr, name: *const u8) -> c_int;
-    fn xmlTextReaderMoveToElement(p: Ptr) -> c_int;
-}
-struct Reader(Ptr);
-impl Drop for Reader {
-    fn drop(&mut self) {
-        unsafe { xmlFreeTextReader(self.0) }
-    }
-}
-impl Reader {
-    fn value(&self, name: bool) -> String {
-        // Copy before moving the reader, which invalidates the borrowed bytes.
-        unsafe {
-            let raw = if name {
-                xmlTextReaderConstLocalName(self.0)
-            } else {
-                xmlTextReaderConstValue(self.0)
-            };
-            if raw.is_null() {
-                return String::new();
-            }
-            CStr::from_ptr(raw).to_string_lossy().into_owned()
-        }
-    }
-    fn attr(&self, key: &CStr) -> Option<String> {
-        if unsafe { xmlTextReaderMoveToAttribute(self.0, key.as_ptr().cast()) } != 1 {
-            return None;
-        }
-        let s = self.value(false);
-        unsafe {
-            xmlTextReaderMoveToElement(self.0);
-        }
-        Some(s)
-    }
-}
 fn time(s: &str) -> Option<u64> {
     let s = s.trim();
     let value = if let Some(ms) = s.strip_suffix("ms") {
@@ -75,114 +22,58 @@ fn time(s: &str) -> Option<u64> {
         .contains(&value)
         .then(|| value.round() as u64)
 }
-pub fn parse(data: &[u8]) -> Option<Lyrics> {
-    if data.is_empty()
-        || data.len() > 1_048_576
-        || data.contains(&0)
-        || std::str::from_utf8(data).ok()?.contains("<!DOCTYPE")
-    {
-        return None;
-    }
-    let raw = unsafe {
-        xmlReaderForMemory(
-            data.as_ptr(),
-            data.len() as i32,
-            std::ptr::null(),
-            c"UTF-8".as_ptr().cast(),
-            2048 | 32 | 64,
-        )
-    };
-    if raw.is_null() {
-        return None;
-    }
-    let r = Reader(raw);
-    let mut lines = Vec::new();
-    let mut current: Option<LyricLine> = None;
-    let mut skip = None;
-    let mut paragraph = 0;
-    loop {
-        match unsafe { xmlTextReaderRead(raw) } {
-            0 => break,
-            1 => {}
-            _ => return None,
-        }
-        let depth = unsafe { xmlTextReaderDepth(raw) };
-        if !(0..=48).contains(&depth) {
-            return None;
-        }
-        let kind = unsafe { xmlTextReaderNodeType(raw) };
-        if let Some(d) = skip {
-            if depth == d && kind == 15 {
-                skip = None;
-            }
-            continue;
-        }
-        if kind == 1 {
-            if unsafe { xmlTextReaderIsEmptyElement(raw) } == 1 {
+fn read_spans(node: roxmltree::Node<'_, '_>, line: &mut LyricLine, depth: usize) -> Option<()> {
+    if depth > 48 { return None; }
+    for child in node.children() {
+        if child.is_text() {
+            let text = child.text()?;
+            if text.trim().is_empty() && text.contains(['\n', '\r']) { continue; }
+            if line.words.len() + text.len() > 8192 { return None; }
+            line.words.push_str(text);
+        } else if child.has_tag_name("span") {
+            if child.attributes().any(|a| a.name() == "role" && a.value().starts_with("x-")) {
                 continue;
             }
-            let name = r.value(true);
-            if name == "p" {
-                paragraph = depth;
-                current = Some(LyricLine {
-                    start_ms: r.attr(c"begin").as_deref().and_then(time).unwrap_or(0),
-                    end_ms: r.attr(c"end").as_deref().and_then(time),
-                    ..Default::default()
+            let start = line.words.len();
+            let index = line.syllables.len();
+            if let Some(begin) = child.attribute("begin") {
+                let start_ms = time(begin)?;
+                if index >= 1024 || line.syllables.last().is_some_and(|s| s.start_ms >= start_ms) {
+                    return None;
+                }
+                line.syllables.push(Syllable {
+                    start, start_ms,
+                    end_ms: child.attribute("end").and_then(time).filter(|&t| t > start_ms),
                 });
-            } else if let Some(line) = current.as_mut() {
-                if name != "span" || r.attr(c"ttm:role").is_some_and(|s| s.starts_with("x-")) {
-                    skip = Some(depth);
-                    continue;
-                }
-                if let Some(start_ms) = r.attr(c"begin").as_deref().and_then(time) {
-                    let end_ms = r
-                        .attr(c"end")
-                        .as_deref()
-                        .and_then(time)
-                        .filter(|v| *v > start_ms);
-                    if line
-                        .syllables
-                        .last()
-                        .is_some_and(|s| s.start_ms >= start_ms)
-                    {
-                        return None;
-                    }
-                    if line.syllables.len() >= 1024 {
-                        return None;
-                    }
-                    line.syllables.push(Syllable {
-                        start: line.words.len(),
-                        start_ms,
-                        end_ms,
-                    });
-                }
             }
-        } else if kind == 15 && depth == paragraph && r.value(true) == "p" {
-            if let Some(mut line) = current.take() {
-                if line.words.trim().is_empty() {
-                    continue;
-                }
-                if let Some(first) = line.syllables.first() {
-                    line.start_ms = first.start_ms;
-                    line.end_ms = line.syllables.last().and_then(|s| s.end_ms).or(line.end_ms);
-                }
-                if lines.len() >= 2048 {
-                    return None;
-                }
-                lines.push(line);
-            }
-        } else if matches!(kind, 3 | 4 | 13 | 14) {
-            if let Some(line) = current.as_mut() {
-                let text = r.value(false);
-                if text.trim().is_empty() && text.contains(['\n', '\r']) {
-                    continue;
-                }
-                if line.words.len() + text.len() > 8192 {
-                    return None;
-                }
-                line.words.push_str(&text);
-            }
+            read_spans(child, line, depth + 1)?;
+            if line.words.len() == start { line.syllables.truncate(index); }
         }
+    }
+    Some(())
+}
+
+pub fn parse(data: &[u8]) -> Option<Lyrics> {
+    if data.is_empty() || data.len() > 1_048_576 || data.contains(&0) { return None; }
+    let xml = std::str::from_utf8(data).ok()?;
+    let doc = roxmltree::Document::parse_with_options(xml, roxmltree::ParsingOptions {
+        allow_dtd: false, nodes_limit: 65536, ..Default::default()
+    }).ok()?;
+    let mut lines = Vec::new();
+    for p in doc.descendants().filter(|n| n.has_tag_name("p")) {
+        if lines.len() >= 2048 || p.ancestors().take(50).count() > 49 { return None; }
+        let mut line = LyricLine {
+            start_ms: p.attribute("begin").and_then(time).unwrap_or(0),
+            end_ms: p.attribute("end").and_then(time),
+            ..Default::default()
+        };
+        read_spans(p, &mut line, 0)?;
+        if line.words.trim().is_empty() { continue; }
+        if let Some(first) = line.syllables.first() {
+            line.start_ms = first.start_ms;
+            line.end_ms = line.syllables.last().and_then(|s| s.end_ms).or(line.end_ms);
+        }
+        lines.push(line);
     }
     if !lines.iter().any(|l| l.syllables.len() > 1) {
         return None;
@@ -196,10 +87,67 @@ pub fn parse(data: &[u8]) -> Option<Lyrics> {
     })
 }
 
+// Each provider has 64 replaceable slots. A collision is a miss.
+// Store only validated upstream bytes, never credentials or user sidecars.
+mod cache {
+    use std::{fs, io::{Read, Write}, path::PathBuf, time::Duration};
+
+    fn slot(uri: &str, duration: u64, source: &str) -> Option<(PathBuf, String)> {
+        let id = uri.strip_prefix("spotify:track:")?;
+        if id.len() != 22 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) { return None; }
+        let bucket = id.bytes().fold(0u8, |a, b| a.wrapping_mul(31).wrapping_add(b)) % 64;
+        let path = crate::user_data::data_dir().join("LyricsCache-v1")
+            .join(format!("{source}-{bucket:02}.cache"));
+        Some((path, format!("{id} {duration}\n")))
+    }
+
+    pub(super) async fn get(uri: &str, duration: u64, source: &str) -> Option<Vec<u8>> {
+        let (path, header) = slot(uri, duration, source)?;
+        tokio::task::spawn_blocking(move || {
+            let file = fs::File::open(path).ok()?;
+            if file.metadata().ok()?.modified().ok()?.elapsed().ok()? >= Duration::from_secs(86400) {
+                return None;
+            }
+            let mut data = Vec::new();
+            file.take(1_048_577 + header.len() as u64).read_to_end(&mut data).ok()?;
+            let payload = data.strip_prefix(header.as_bytes())?;
+            (payload.len() <= 1_048_576).then(|| payload.to_vec())
+        }).await.ok().flatten()
+    }
+
+    pub(super) fn put(uri: &str, duration: u64, source: &str, bytes: Vec<u8>) {
+        let Some((path, header)) = slot(uri, duration, source) else { return };
+        tokio::task::spawn_blocking(move || {
+            let Some(dir) = path.parent() else { return };
+            if fs::create_dir_all(dir).is_err() { return; }
+            let tmp = path.with_extension(uuid::Uuid::new_v4().to_string());
+            let Ok(mut file) = fs::File::create_new(&tmp) else { return };
+            let result = file.write_all(header.as_bytes()).and_then(|_| file.write_all(&bytes));
+            drop(file);
+            if result.is_err() || fs::rename(&tmp, &path).is_err() {
+                let _ = fs::remove_file(tmp);
+            }
+        });
+    }
+
+    #[test]
+    fn rejects_invalid_ids_and_separates_versions() {
+        assert!(slot("spotify:track:../bad", 10, "db").is_none());
+        let uri = "spotify:track:1234567890123456789012";
+        assert_ne!(slot(uri, 10, "db").unwrap().1, slot(uri, 11, "db").unwrap().1);
+        assert_ne!(slot(uri, 10, "db").unwrap().0, slot(uri, 10, "plus").unwrap().0);
+    }
+}
+
 pub async fn fetch(uri: &str, duration: u64) -> Option<Lyrics> {
     let id = uri.strip_prefix("spotify:track:")?;
     if id.len() != 22 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return None;
+    }
+    if let Some(text) = cache::get(uri, duration, "db").await.and_then(|data| parse(&data)) {
+        if duration == 0 || text.lines.last()?.start_ms <= duration.saturating_add(1000) {
+            return Some(text);
+        }
     }
     static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
     let client = CLIENT
@@ -233,6 +181,7 @@ pub async fn fetch(uri: &str, duration: u64) -> Option<Lyrics> {
     if duration > 0 && text.lines.last()?.start_ms > duration.saturating_add(1000) {
         return None;
     }
+    cache::put(uri, duration, "db", data);
     Some(text)
 }
 
@@ -405,6 +354,11 @@ pub async fn detailed(song: &super::Track, original: Option<&Lyrics>) -> Option<
     {
         return None;
     }
+    if let Some(text) = cache::get(&song.uri, song.duration_ms, "plus").await
+        .and_then(|data| plus_parse(&data, song.duration_ms, original))
+    {
+        return Some(text);
+    }
     static CLIENT: std::sync::OnceLock<Option<reqwest::Client>> = std::sync::OnceLock::new();
     let client = CLIENT
         .get_or_init(|| {
@@ -439,7 +393,9 @@ pub async fn detailed(song: &super::Track, original: Option<&Lyrics>) -> Option<
         }
         data.extend_from_slice(&chunk);
     }
-    plus_parse(&data, song.duration_ms, original)
+    let text = plus_parse(&data, song.duration_ms, original)?;
+    cache::put(&song.uri, song.duration_ms, "plus", data);
+    Some(text)
 }
 
 #[test]

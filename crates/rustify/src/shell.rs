@@ -248,7 +248,9 @@ impl Desk {
         show_news
     }
     /// Blurred artwork behind everything.
-    fn backdrop(&mut self, ctx: &mut Context, g: ImageId) {
+    pub(super) fn backdrop(&mut self, ctx: &mut Context, g: ImageId) {
+        self.look.apply(ctx);
+        css::apply_to_context(ctx, ACCENT);
         let p = self.pages.get(&self.route).cloned();
         let color = self
             .audio
@@ -256,13 +258,18 @@ impl Desk {
             .as_ref()
             .and_then(|t| t.color.or_else(|| self.art.color(&t.art)));
         let hint = p.as_deref().and_then(Page::color);
-        let wall = self
+        let current = self
             .audio
             .now_playing
             .as_ref()
             .map(|t| &t.art)
-            .filter(|a| !a.sources.is_empty())
-            .or_else(|| match p.as_deref() {
+            .filter(|a| !a.sources.is_empty());
+        if let Some(art) = current {
+            self.art.ensure_wallpaper(ctx, &self.jobs, art);
+        }
+        // Do not swap to an unrelated page image during playback.
+        let wall = current.or_else(|| match p.as_deref() {
+                _ if self.audio.now_playing.is_some() => None,
                 Some(Page::Home(h)) => h
                     .sections
                     .iter()
@@ -277,18 +284,44 @@ impl Desk {
             });
         self.art.wallpaper(
             ctx,
-            wall.filter(|_| !self.extra.plain),
+            wall,
             g,
-            hint.or(color).unwrap_or(0x9a60ac),
-            self.look.light,
+            color.or(hint).unwrap_or(0x9a60ac),
+            if current.is_some() { 78. } else { self.look.light },
+            current.is_some(),
         );
     }
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
         #[cfg(feature = "lab")]
         self.lab_keys(ctx);
+        let input = &ctx.input;
+        let activity = input.delta.x != 0. || input.delta.y != 0. || input.down || input.pressed
+            || input.secondary_clicked || !input.keys.is_empty() || input.scroll.x != 0. || input.scroll.y != 0.;
         let show_news = self.begin(ctx);
-        self.look.apply(ctx);
-        css::apply_to_context(ctx, ACCENT);
+        let eligible = self.v.expanded && self.v.stage.mode == 0 && self.audio.is_playing()
+            && self.audio.now_playing.is_some() && self.v.pane == Pane::None && self.v.menu.is_none()
+            && self.v.artist_modal.is_none() && self.v.credits.is_none() && !self.dj.open && !self.updater.visible();
+        let clock = Id::new("stage-last-input");
+        let last = ctx.try_get::<f64>(clock).unwrap_or(ctx.time);
+        let last = if activity || !eligible { ctx.time } else { last };
+        ctx.set(clock, last);
+        let remaining = 5. - (ctx.time - last);
+        if eligible && remaining > 0. {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+        }
+        let idle = eligible && remaining <= 0.;
+        let fade = ctx.animate_bool(Id::new("stage-idle-fade"), idle, Tuning::new(0.52, 1.)).clamp(0., 1.);
+        ctx.set(Id::new("stage-idle"), idle);
+        ctx.set(Id::new("stage-fade"), if !eligible { 0f32 } else if ctx.theme.reduce_motion { if idle { 1f32 } else { 0. } } else { fade });
+        let active = self.v.expanded && self.v.stage.mode == 0 && self.audio.now_playing.is_some()
+            && !ctx.theme.reduce_motion;
+        let screen = ctx.screen;
+        let target = ctx.input.pointer.filter(|p| active && !idle && screen.contains(*p)).map_or(vec2(0., 0.), |p| {
+            let d = p - screen.center();
+            vec2(2. * d.x / screen.width().max(1.), 2. * d.y / screen.height().max(1.))
+        });
+        let tilt = ctx.animate_vec2(Id::new("stage-spring"), target, Tuning::new(0.38, 1.)).value();
+        ctx.set(Id::new("stage-tilt"), if active { tilt } else { vec2(0., 0.) });
         self.backdrop(ctx, g);
         self.layout(ctx);
         self.overlays(ctx, show_news);
@@ -318,7 +351,8 @@ impl Desk {
         let slide = |ctx: &mut Context, name: &str, on: bool| ctx.animate_bool(Id::new(name), on, SLIDE).clamp(0., 1.);
         let fold = slide(ctx, "library-fold", self.v.rail);
         let pane = slide(ctx, "inspector", side_open);
-        let away = slide(ctx, "library-away", self.v.fullscreen && self.v.expanded);
+        let idle: bool = ctx.get(Id::new("stage-idle"));
+        let away = slide(ctx, "library-away", idle || (self.v.fullscreen && self.v.expanded));
         let expand = slide(ctx, "expand", self.v.expanded);
         let lang_ease = if self.v.lang_at > 0. && !self.extra.reduce {
             let v = ((ctx.time - self.v.lang_at) / 0.34).clamp(0., 1.) as f32;
@@ -350,7 +384,7 @@ impl Desk {
         } else {
             self.dj_button(rect(-99., -99., 32., 32.))
         }
-        self.library_edge(ctx, shelf, edge, room);
+        if !idle { self.library_edge(ctx, shelf, edge, room); }
         let finder = fold > 0.5 && matches!(self.route, Route::Search(_)) && expand < 0.5;
         let field = rect(page.center().x - page.width().min(560.) * 0.5, top, page.width().min(560.), 44.);
         let inset = if finder { field.bottom() + 16. } else { top + GUTTER };
@@ -366,6 +400,7 @@ impl Desk {
         let bar_h = if small { 104. } else { 76. };
         let bar_w = page.width().min(PLAYER);
         let bar = rect(page.center().x - bar_w * 0.5, s.bottom() - gap - bar_h, bar_w, bar_h);
+        ctx.set(Id::new("stage-origin"), sub(bar, 14., if small { 10. } else { 14. }, 48., 48.));
         self.v.floating = [if expand < 0.5 { bar } else { Rect::default() }, if finder { field } else { Rect::default() }];
         self.content(ctx, page, (1. - expand * 2.).max(0.), (inset, bar_h + gap + 20.), (28., 72.), lang_alpha, lang_slide);
         self.v.page_targets = self.v.right_targets.len();

@@ -89,6 +89,17 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
     o.p = mix(lo, hi, c);
     o.t = mix(s.uv.xy, s.uv.zw, c);
     o.pos = to_ndc(o.p);
+    if (s.pad == 1.0 && (s.kind == IMAGE || s.kind == RRECT)) {
+        let tilt = select(s.uv.zw, s.color2.xy, s.kind == IMAGE);
+        let mid = (s.rect.xy + s.rect.zw) * 0.5;
+        let span = max(s.rect.zw - s.rect.xy, vec2f(1.0));
+        let delta = o.p - mid;
+        let w = 1.0 + 0.038 * dot(delta / span, tilt);
+        let projected = mid + span * tilt * 0.010
+            + (delta - tilt * dot(delta, tilt) * 0.012) / w;
+        // Perspective-correct interpolation across both triangles.
+        o.pos = to_ndc(projected) * w;
+    }
     o.i = ii;
     return o;
 }
@@ -185,12 +196,20 @@ fn fs(in: VOut) -> @location(0) vec4f {
                     + textureSampleLevel(image, samp, in.t + r, fine) + textureSampleLevel(image, samp, in.t - r, fine)) * 0.25;
             }
             color = vec4f(t.rgb * s.color.rgb, t.a * s.color.a);
+            if (s.pad == 1.0) {
+                let tilt = s.color2.xy;
+                let uv = (p - center) / max(half, vec2f(1.0));
+                let dist = dot(uv, vec2f(0.85, 0.38)) - dot(tilt, vec2f(0.88, 0.42));
+                let sheen = exp(-7.0 * dist * dist) * min(length(tilt), 1.0) * 0.065;
+                color = vec4f(mix(color.rgb, vec3f(1.0), sheen), color.a);
+            }
         } else {
             let t = clamp(dot((p - s.rect.xy) / max(half * 2.0, vec2f(1.0)), s.uv.xy), 0.0, 1.0);
             color = mix(s.color, s.color2, t);
         }
     }
 
-    let a = color.a * cov * clip_coverage(s.clip, p) * mask_coverage(s.mask, p);
+    let screen = select(p, in.pos.xy, s.pad == 1.0);
+    let a = color.a * cov * clip_coverage(s.clip, screen) * mask_coverage(s.mask, screen);
     return vec4f(color.rgb * a, a);
 }

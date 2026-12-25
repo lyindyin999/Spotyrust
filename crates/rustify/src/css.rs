@@ -87,8 +87,6 @@ pub fn default_css_path() -> PathBuf {
 }
 
 const TEMPLATE_CSS: &str = r#":root {
-  --bg-top: #231d2e;
-  --bg-bottom: #0c0c10;
   --accent: #ff9fca;
   --text-color: #fff7fb;
   --muted-color: #bcafc4;

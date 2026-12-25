@@ -1,57 +1,7 @@
 use super::*;
 
-/// A conservative fallback for missing cue boundaries. The real playback
-/// position always chooses the line. Only the paint position can be held.
-#[derive(Default)]
-pub struct Clock {
-    key: Option<(u64, u64, u64)>,
-    last: u64,
-    shown: u64,
-    peak: f32,
-    quiet_ms: u64,
-    head: usize,
-    stale_ms: u64,
-}
-impl Clock {
-    fn step(&mut self, key: (u64, u64, u64), now: u64, end: u64, sample: (usize, f32)) -> u64 {
-        let dt = now.saturating_sub(self.last);
-        let (head, level) = sample;
-        if self.key != Some(key) || now < self.last || dt > 180 || now >= end {
-            *self = Self {
-                key: Some(key),
-                last: now,
-                shown: now,
-                peak: level,
-                head,
-                ..Default::default()
-            };
-            return now;
-        }
-        if dt == 0 {
-            return self.shown;
-        }
-        self.last = now;
-        self.stale_ms = if head == self.head {
-            self.stale_ms + dt
-        } else {
-            0
-        };
-        self.head = head;
-        let threshold = if self.quiet_ms >= 65 { 0.24 } else { 0.16 };
-        let quiet = self.peak > 0.001 && level < self.peak * threshold && self.stale_ms < 100;
-        self.quiet_ms = if quiet { self.quiet_ms + dt } else { 0 };
-        self.peak = level.max(self.peak * (-(dt as f32) / 1900.).exp());
-        if self.quiet_ms >= 65 {
-            return self.shown;
-        }
-        // Recover within a few frames after a quiet passage.
-        // Never carry delay into a later lyric or skip backwards.
-        let debt = now.saturating_sub(self.shown + dt);
-        let extra = debt.min(dt.max(debt / 3));
-        self.shown = (self.shown + dt + extra.min(2 * dt)).min(now);
-        self.shown
-    }
-}
+pub use spotyrust_lyrics::Clock;
+
 impl Desk {
     pub(super) fn vocal_time(&mut self, l: &lyrics::Lyrics, now: u64) -> u64 {
         let Some(i) = playback::active_line(l, now) else {
@@ -84,110 +34,13 @@ impl Desk {
         let key = (self.audio.playback_generation, line.start_ms, start);
         let clock = &mut self.v.vocal_clock;
         if !self.audio.is_playing() || self.audio.audio_loading {
-            if clock.key == Some(key) && now.abs_diff(clock.last) <= 40 {
-                return clock.shown;
-            }
-            return now;
+            return clock.paused_position(key, now);
         }
         if now >= limit {
             return now;
         }
         let sample = self.player.equalizer().lyric_energy();
         clock.step(key, now, limit, sample)
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn holds_mid_word_resumes_and_resets_on_seek() {
-        let mut clock = Clock::default();
-        let k = (1, 0, 0);
-        let mut at = |ms, level| clock.step(k, ms, 2000, (ms as usize, level));
-        for ms in (0..=500).step_by(25) {
-            assert_eq!(at(ms, 0.07), ms);
-        }
-        for ms in (525..=575).step_by(25) {
-            at(ms, 0.002);
-        }
-        let stop = at(600, 0.002);
-        for ms in (625..=925).step_by(25) {
-            assert_eq!(at(ms, 0.002), stop);
-        }
-        assert!(at(950, 0.07) > stop);
-        assert_eq!(at(200, 0.02), 200);
-        assert_eq!(at(1730, 0.02), 1730);
-    }
-    #[test]
-    fn constant_level_keeps_time() {
-        let mut c = Clock::default();
-        for ms in (0..2000).step_by(25) {
-            assert_eq!(c.step((1, 0, 0), ms, 2000, (ms as usize, 0.1)), ms);
-        }
-    }
-}
-
-// Relative word boundaries measured in the submitted performance. Require the
-// same edition, line layout, and time window. Never override timed words.
-fn recorded_phrase(l: &mut lyrics::Lyrics, song: &Track) {
-    if !song.title.trim().eq_ignore_ascii_case("thunderbird")
-        || !song.artist_names.to_lowercase().contains("onda andar")
-        || song.duration_ms.abs_diff(126000) > 1500
-    {
-        return;
-    }
-    let Some(i) = l.lines.windows(4).position(|w| {
-        w[0].start_ms.abs_diff(51750) < 500
-            && w[1].start_ms.abs_diff(55600) < 500
-            && w[2].start_ms.abs_diff(59300) < 500
-            && w[3].start_ms.abs_diff(63450) < 500
-            && w[..3].iter().all(|x| x.syllables.is_empty())
-            && w[0].words.to_lowercase().starts_with("давай ")
-            && w[1].words.to_lowercase().starts_with("на тусклой ")
-            && w[2].words.to_lowercase().starts_with("будем ")
-            && w[0].words.split_whitespace().count() == 4
-            && w[1].words.split_whitespace().count() == 6
-            && w[2].words.split_whitespace().count() == 6
-    }) else {
-        return;
-    };
-    // Start of the recording relative to the first line transition.
-    let origin = l.lines[i].start_ms - 130;
-    let marks: [&[(u64, u64)]; 3] = [
-        &[(0, 650), (670, 1760), (1930, 2570), (2590, 3710)],
-        &[
-            (3860, 4180),
-            (4180, 4840),
-            (4840, 5670),
-            (5750, 6050),
-            (6050, 6680),
-            (6680, 7380),
-        ],
-        &[
-            (7460, 8030),
-            (8030, 8610),
-            (8610, 9310),
-            (9410, 9980),
-            (9980, 10570),
-            (10570, 11360),
-        ],
-    ];
-    if i > 0 && l.lines[i - 1].start_ms >= origin || l.lines[i + 3].start_ms <= origin + 11360 {
-        return;
-    }
-    for (x, times) in l.lines[i..i + 3].iter_mut().zip(marks) {
-        x.start_ms = origin + times[0].0;
-        x.end_ms = Some(origin + times.last().unwrap().1);
-        x.syllables = x
-            .words
-            .split_whitespace()
-            .zip(times)
-            .map(|(word, &(a, b))| lyrics::Syllable {
-                start: word.as_ptr() as usize - x.words.as_ptr() as usize,
-                start_ms: origin + a,
-                end_ms: Some(origin + b),
-            })
-            .collect();
     }
 }
 
@@ -298,13 +151,10 @@ fn add_breaks(l: &mut lyrics::Lyrics, duration: u64) {
                     ..Default::default()
                 });
             }
-            if let Some(t) = x
-                .syllables
-                .last()
-                .and_then(|s| s.end_ms)
-                .filter(|t| *t > x.start_ms)
-            {
-                x.end_ms = Some(t);
+            if let Some(last) = x.syllables.last() {
+                if let Some(t) = last.end_ms.filter(|&t| t > last.start_ms) {
+                    x.end_ms = Some(x.end_ms.filter(|&e| e > last.start_ms).unwrap_or(t).min(t));
+                }
             }
             prev_end = x.end_ms.filter(|t| *t > x.start_ms);
         } else {
@@ -327,15 +177,23 @@ pub(super) fn prepare(l: &mut lyrics::Lyrics, song: &Track) {
     if l.sync_type == "UNSYNCED" {
         return;
     }
-    recorded_phrase(l, song);
+    l.lines.sort_by_key(|line| line.start_ms);
+    // A provider can timestamp the whole phrase well before its first vocal.
+    // Keep the instrumental marker until the first timed syllable, without
+    // moving a line past another one or changing any syllable timestamp.
+    for i in 0..l.lines.len() {
+        let next = l.lines.get(i + 1).map_or(u64::MAX, |x| x.start_ms);
+        let line = &mut l.lines[i];
+        if let Some(first) = line.syllables.first() {
+            if first.start == 0 && first.start_ms.saturating_sub(line.start_ms) >= BREAK_MS
+                && first.start_ms < next && line.end_ms.is_none_or(|t| first.start_ms < t)
+                && !instrumental(&line.words)
+            {
+                line.start_ms = first.start_ms;
+            }
+        }
+    }
     let lengths = phrase_lengths(l, song.duration_ms);
-    // The supplied 1:29 frame gives an upper bound, not a measured onset.
-    let husky = song.duration_ms.abs_diff(141000) <= 1500
-        && song.title.trim().to_lowercase() == "молодой русский"
-        && matches!(
-            song.artist_names.trim().to_lowercase().as_str(),
-            "husky" | "хаски"
-        );
     for (i, estimated) in lengths.into_iter().enumerate() {
         let next = l.lines.get(i + 1).map_or(song.duration_ms, |x| x.start_ms);
         let x = &mut l.lines[i];
@@ -358,27 +216,16 @@ pub(super) fn prepare(l: &mut lyrics::Lyrics, song: &Track) {
         }
         let span = x
             .end_ms
+            .filter(|&t| t > x.start_ms)
             .unwrap_or(next)
             .min(next)
             .saturating_sub(x.start_ms);
         let total: u64 = x.words.split_whitespace().map(beats).sum();
-        let cutoff = husky
-            && (82000..89000).contains(&x.start_ms)
-            && next >= 89000
-            && x.words
-                .trim_matches(|c: char| !c.is_alphabetic())
-                .to_lowercase()
-                == "не знает пощады";
-        if cutoff {
-            x.end_ms = Some(89000.min(x.start_ms + span).min(x.start_ms + estimated));
-        }
         if span < 300 || total == 0 {
             continue;
         }
         // Don't stretch the final word across an instrumental break.
-        let sung = if cutoff {
-            x.end_ms.unwrap() - x.start_ms
-        } else if x.end_ms.is_some_and(|t| t < next) {
+        let sung = if x.end_ms.is_some_and(|t| t > x.start_ms && t <= next) {
             span
         } else {
             estimated.min(span)
@@ -419,46 +266,6 @@ pub(super) fn prepare(l: &mut lyrics::Lyrics, song: &Track) {
 }
 
 #[test]
-fn recorded_boundaries_hold_on_rests_and_survive_seeks() {
-    let song = Track {
-        title: "thunderbird".into(),
-        artist_names: "ONDA ANDAR".into(),
-        duration_ms: 126400,
-        ..Default::default()
-    };
-    let mut l = lyrics::Lyrics {
-        sync_type: "LINE_SYNCED".into(),
-        ..Default::default()
-    };
-    for (start_ms, words) in [
-        (51780, "Давай раз два три"),
-        (55620, "На тусклой а б в г"),
-        (59350, "Будем а б в г д"),
-        (63400, "тест"),
-    ] {
-        l.lines.push(lyrics::LyricLine {
-            start_ms,
-            words: words.into(),
-            ..Default::default()
-        });
-    }
-    prepare(&mut l, &song);
-    assert!(l.lines[0].words.is_empty());
-    l.lines.remove(0);
-    let origin = 51650;
-    assert_eq!(l.lines[2].start_ms, origin + 7460);
-    for (ms, index) in [(7480, 2), (3890, 1), (1900, 0), (11000, 2)] {
-        assert_eq!(playback::active_line(&l, origin + ms), Some(index));
-    }
-    let line = &l.lines[0];
-    for ms in [1760, 1830, 1920] {
-        let f = verse::fill_at(line, origin + ms, 3710);
-        assert_eq!(f(line.syllables[1].start).0, 1.);
-        assert_eq!(f(line.syllables[2].start).0, 0.);
-    }
-    assert!(verse::fill_at(line, origin + 2050, 3710)(line.syllables[2].start).0 > 0.);
-}
-#[test]
 fn estimates_leave_real_cues_intact_and_stop_before_outro() {
     let mut l = lyrics::Lyrics::default();
     l.lines.push(lyrics::LyricLine {
@@ -491,25 +298,6 @@ fn estimates_leave_real_cues_intact_and_stop_before_outro() {
         2000 + (line.end_ms.unwrap() - 2000) / 2
     );
 }
-#[test]
-fn quiet_does_not_drag_the_next_word() {
-    let mut c = Clock::default();
-    for ms in (0..=500).step_by(25) {
-        c.step(
-            (1, 0, 0),
-            ms,
-            1800,
-            (ms as usize, if ms < 200 { 0.1 } else { 0.001 }),
-        );
-    }
-    assert!(c.shown < 300);
-    for ms in (525..=800).step_by(25) {
-        c.step((1, 0, 0), ms, 1800, (ms as usize, 0.1));
-    }
-    assert_eq!(c.shown, 800);
-    assert_eq!(c.step((1, 0, 825), 825, 2200, (825, 0.01)), 825);
-}
-
 #[test]
 fn rapid_verse_does_not_span_instrumental() {
     let mut l = lyrics::Lyrics::default();
@@ -575,26 +363,47 @@ fn exact_end_wins_over_estimate_and_markers_are_not_duplicated() {
 }
 
 #[test]
-fn husky_frame_has_dots_by_89s() {
+fn explicit_break_survives_without_track_metadata() {
     let mut l = lyrics::Lyrics::default();
-    for (start_ms, words) in [(87500, "Не знает пощады"), (89600, ""), (96000, "дальше")]
-    {
-        l.lines.push(lyrics::LyricLine {
-            start_ms,
-            words: words.into(),
-            ..Default::default()
-        });
+    for (start_ms, words) in [(8100, "дальше"), (1000, "один два"), (2200, "")] {
+        l.lines.push(lyrics::LyricLine { start_ms, words: words.into(), ..Default::default() });
     }
-    let song = Track {
-        title: "Молодой русский".into(),
-        artist_names: "Husky".into(),
-        duration_ms: 141500,
-        ..Default::default()
-    };
-    prepare(&mut l, &song);
+    prepare(&mut l, &Track { duration_ms: 10000, ..Default::default() });
     let at = |ms| &l.lines[playback::active_line(&l, ms).unwrap()];
-    assert_eq!(at(88000).words, "Не знает пощады");
-    assert!(at(89000).words.is_empty());
-    assert!(at(95999).words.is_empty());
-    assert_eq!(at(96000).words, "дальше");
+    assert_eq!(at(1100).words, "один два");
+    assert!(at(2200).words.is_empty());
+    assert!(at(8099).words.is_empty());
+    assert_eq!(at(8100).words, "дальше");
+}
+
+#[test]
+fn explicit_end_at_next_line_is_never_shortened() {
+    let mut l = lyrics::Lyrics::default();
+    l.lines.push(lyrics::LyricLine {
+        start_ms: 0, end_ms: Some(5000), words: "слово".into(), ..Default::default()
+    });
+    l.lines.push(lyrics::LyricLine {
+        start_ms: 5000, words: "дальше".into(), ..Default::default()
+    });
+    prepare(&mut l, &Track { duration_ms: 6000, ..Default::default() });
+    assert_eq!(l.lines[0].end_ms, Some(5000));
+    assert_eq!(playback::active_line(&l, 4999), Some(0));
+}
+
+#[test]
+fn dots_cover_lead_in_until_first_recorded_word() {
+    let mut l = lyrics::Lyrics::default();
+    l.sync_type = "SYLLABLE_SYNCED".into();
+    l.lines.push(lyrics::LyricLine {
+        start_ms: 100, end_ms: Some(3000), words: "тест".into(),
+        syllables: vec![lyrics::Syllable { start: 0, start_ms: 2100, end_ms: Some(2700) }],
+    });
+    prepare(&mut l, &Track { duration_ms: 3000, ..Default::default() });
+    assert_eq!(l.lines.len(), 2);
+    assert!(l.lines[0].words.is_empty());
+    assert_eq!(l.lines[0].end_ms, Some(2100));
+    assert_eq!(l.lines[1].start_ms, 2100);
+    assert_eq!(l.lines[1].end_ms, Some(2700));
+    assert_eq!(playback::active_line(&l, 2099), Some(0));
+    assert_eq!(playback::active_line(&l, 2100), Some(1));
 }
