@@ -1322,6 +1322,7 @@ async fn gallery_capture() {
     w.desk().expand_player();
     w.wait().await;
     w.save("player");
+    w.desk().player.seek_ms(75_500);
     w.tap(Key::Char('l'));
     w.wait().await;
     w.save("words");

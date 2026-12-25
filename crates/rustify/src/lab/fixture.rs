@@ -18,13 +18,13 @@ const LONG: &str = "The Unreasonably Long Name of an Interlude That Became the C
 const ARTISTS: &[(&str, &str, &str, u64)] = &[
     ("vera", "Vera Lund", "p_vera", 4_218_604),
     ("ferry", "Night Ferry", "ferry", 911_020),
-    ("oda", "Ода", "p_ode", 386_114),
+    ("oda", "Oda", "p_ode", 386_114),
     ("harbor", "Pale Harbor", "p_teo", 152_877),
     ("mikro", "Mikro Sonata", "p_kess", 64_310),
-    ("quiet", "Тихий час", "p_mint", 1_204_551),
+    ("quiet", "Quiet Hour", "p_mint", 1_204_551),
     ("juno", "Juno Vale", "p_juno", 9_840_233),
     ("teo", "Teo Marsh", "p_teo", 730_412),
-    ("rain", "雨宿り", "rain", 88_401),
+    ("rain", "Amayadori", "rain", 88_401),
     ("loop", "Loop Collective", "lime", 2_013_998),
 ];
 type Record = (&'static str, &'static str, &'static str, u32, &'static str, &'static [&'static str]);
@@ -32,20 +32,20 @@ type Record = (&'static str, &'static str, &'static str, u32, &'static str, &'st
 const ALBUMS: &[Record] = &[
     ("water", "Long Way Down to Water", "vera", 0xb06a4e, "2026", &["Low Sun", "Long Way Down to Water", "Harbour Glass", "Salt on the Door", "Everything We Kept", "Tidal Year", "Slow Machines", "A Room Facing East", "Undertow", "Evening, Finally"]),
     ("ferry", "Last Crossing", "ferry", 0x1b5a63, "2025", &["Deck Lights", "Cabin 412", "Fog Signal", "The Other Shore", "Engines Below", "Passengers", "Return Ticket", LONG]),
-    ("oda", "Ода", "oda", 0xc2352b, "2026", &["Громче", "Ключи под ковриком", "Двор", "Никому не говори", "Пока не рассвело", "Последняя электричка", "Север", "Ода"]),
+    ("oda", "Oda", "oda", 0xc2352b, "2026", &["Громче", "Ключи под ковриком", "Двор", "Никому не говори", "Пока не рассвело", "Последняя электричка", "Север", "Oda"]),
     ("harbor", "Contour Lines", "harbor", 0x8b8a86, "2024", &["Isobar", "Paper Coast", "Elevation", "Soft Edges", "Blue Ink", "Survey"]),
     ("mikro", "Études for Small Rooms", "mikro", 0x7f6a3c, "2023", &["Étude for Kettle and Window", "Étude for Two Chairs", "Radiator", "Stairwell, 4 a.m.", "Étude for a Door Left Open"]),
-    ("quiet", "Тихий час", "quiet", 0xb7768a, "2025", &["Комната", "Плед", "Половина шестого", "Не звони", "Сонный трамвай", "Тише воды"]),
+    ("quiet", "Quiet Hour", "quiet", 0xb7768a, "2025", &["Комната", "Плед", "Половина шестого", "Не звони", "Сонный трамвай", "Тише воды"]),
     ("arcade", "Glass Arcade", "juno", 0x5c4bb8, "2026", &["Coin Slot", "Glass Arcade", "Second Player", "High Score", "Continue?", "Attract Mode", "Insert Name"]),
     ("towers", "Violet Towers", "juno", 0x55309c, "2024", &["Lift", "Violet Towers", "Nobody on the Roof", "Antenna", "Late Checkout"]),
     ("hills", "Ochre", "teo", 0xb8702f, "2025", &["Dry Season", "Gravel", "Ochre", "Water Tower", "Two Dogs", "Porch Light"]),
-    ("rain", "雨宿り", "rain", 0x2a3478, "2022", &["雨宿り", "傘の下", "窓", "三月の駅", "さよなら信号"]),
+    ("rain", "Amayadori", "rain", 0x2a3478, "2022", &["Amayadori", "傘の下", "窓", "三月の駅", "さよなら信号"]),
     ("lime", "LOOP 04", "loop", 0x9aad2a, "2026", &["Loop A", "Loop B", "Loop C (Extended)", "Locked Groove"]),
     ("ember", "Ember, Ember", "vera", 0x8c1220, "2023", &["Match", "Ember, Ember", "Red Room", "Smoke Signals", "Ash Wednesday"]),
 ];
 /// Id (also the cover), title, owner, description.
 const PLAYLISTS: &[(&str, &str, &str, &str)] = &[
-    ("m_road", "Дорога домой", "You", "Электричка, наушники, последний свет за окном."),
+    ("m_road", "The Way Home", "You", "Электричка, наушники, последний свет за окном."),
     ("m_rain", "Rain on the window", "Spotify", "Slow guitars, soft drums and nowhere to be. Cover: Amayadori."),
     ("m_kitchen", "Kitchen radio", "You", ""),
     ("m_gym", "No skips, no drops", "Loop Collective", "Forty minutes at 132 BPM."),
@@ -136,7 +136,7 @@ fn home(facet: &str) -> HomeData {
         .map(|(id, label)| HomeChip { id: id.into(), label: label.into() })
         .to_vec();
     let section = |title: &str, cards: Vec<Card>| HomeSection { title: title.into(), subtitle: String::new(), cards };
-    let shows = vec![show_card("pod_city", "Город говорит", "Студия на Лесной"), show_card("pod_slow", "Медленно", "Анна Рейн"), show_card("book", "The Lighthouse Inventory", "Read by Tom Ashe")];
+    let shows = vec![show_card("pod_city", "City Voices", "Forest Studio"), show_card("pod_slow", "Медленно", "Анна Рейн"), show_card("book", "The Lighthouse Inventory", "Read by Tom Ashe")];
     let sections = match facet {
         "podcasts" => vec![section("Your shows", shows)],
         "audiobooks" => Vec::new(),
@@ -148,7 +148,7 @@ fn home(facet: &str) -> HomeData {
             ]),
             section("Made for you", (0..7).map(|i| {
                 let cover = ["m_late", "m_road", "p_juno", "m_kitchen", "badge", "m_gym", "p_vera"][i];
-                card(format!("spotify:playlist:mix{i}"), EntityKind::Playlist, &format!("Daily Mix {}", i + 1), "Vera Lund, Ода, Juno Vale and more", cover)
+                card(format!("spotify:playlist:mix{i}"), EntityKind::Playlist, &format!("Daily Mix {}", i + 1), "Vera Lund, Oda, Juno Vale and more", cover)
             }).collect()),
             section("Jump back in", ALBUMS.iter().rev().map(album_card).collect()),
             section("New releases for you", ALBUMS.iter().filter(|a| a.4 == "2026").map(album_card).collect()),
@@ -244,7 +244,7 @@ fn show(id: &str) -> Page {
     let (name, by, book) = match id {
         "pod_slow" => ("Медленно", "Анна Рейн", false),
         "book" => ("The Lighthouse Inventory", "Tom Ashe", true),
-        _ => ("Город говорит", "Студия на Лесной", false),
+        _ => ("City Voices", "Forest Studio", false),
     };
     let topics = ["Кто рисует схемы метро", "Почему дворы звучат по-разному", "Ночная смена в пекарне", "Архив забытых вывесок", "Река подо льдом", "Последний трамвайный диспетчер"];
     let uri = format!("spotify:show:{id}");
@@ -327,7 +327,7 @@ fn build(r: &Route) -> Option<Page> {
             "track" => all_tracks().into_iter().find(|t| t.uri == u).map(Page::Track),
             _ => match PLAYLISTS.iter().find(|p| p.0 == id) {
                 Some(p) => Some(list(u, p.1, p.2, p.3, Some(p.0), mix(5 + id.len(), 34))),
-                None => Some(list(u, "Daily Mix", "Spotify", "Vera Lund, Ода, Juno Vale and more", Some("m_late"), mix(13, 50))),
+                None => Some(list(u, "Daily Mix", "Spotify", "Vera Lund, Oda, Juno Vale and more", Some("m_late"), mix(13, 50))),
             },
         }
     };

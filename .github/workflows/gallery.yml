@@ -23,13 +23,27 @@ jobs:
         run: |
           mkdir -p gallery/art frames
           i=0
-          for n in water ferry oda harbor mikro quiet juno teo rain loop p_vera p_juno p_kess p_mint p_teo p_ode arcade lime road m_road night city sun vera dawn dusk red blue pink gold mint coral; do
+          for n in water ferry oda harbor mikro quiet juno teo rain loop p_vera p_juno p_kess p_mint p_teo p_ode arcade lime road m_road night city sun vera dawn dusk red blue pink gold mint coral m_late m_rain m_kitchen m_gym badge pod_city avatar towers hills ember m_night; do
             colors=(122547 391934 073944 291931 27223b 092b2b 321b17)
             lights=(fcab76 ffa6cd 5ee5bd ff5c46 a990fa 9cebc3 ffdd9b)
             k=$((i%7))
             x=$((120+i*83%400))
             y=$((170+i*43%245))
             convert -size 640x640 gradient:"#${colors[k]}-#${lights[k]}" -fill "#${lights[k]}" -draw "circle $x,$y $((x+120)),$y" -fill "#${colors[k]}" -draw "path 'M 0,450 Q $x,$((150+i*76%480)) 640,380 L640,640 L0,640 Z'" -attenuate 0.13 +noise Gaussian -quality 91 "gallery/art/$n.jpg"
+            case "$n" in
+              m_late|m_road|p_juno|m_kitchen|badge|m_gym|p_vera)
+                case "$n" in
+                  m_late) num=01; tint=fa884f;;
+                  m_road) num=02; tint=76dbcf;;
+                  p_juno) num=03; tint=ba9bfe;;
+                  m_kitchen) num=04; tint=fa7696;;
+                  badge) num=05; tint=7aaffe;;
+                  m_gym) num=06; tint=cad75a;;
+                  *) num=07; tint=cd8891;;
+                esac
+                convert "gallery/art/$n.jpg" -fill "#$tint" -draw "rectangle 0,524 640,640 rectangle 0,32 22,126" -font DejaVu-Sans-Bold -pointsize 70 -fill '#101726' -annotate +24+605 "Daily Mix" -annotate +498+605 "$num" "gallery/art/$n.jpg"
+                ;;
+            esac
             i=$((i+1))
           done
       - name: Render offline views
