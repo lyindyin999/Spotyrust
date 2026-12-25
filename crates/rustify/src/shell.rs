@@ -287,7 +287,7 @@ impl Desk {
             wall,
             g,
             color.or(hint).unwrap_or(0x9a60ac),
-            if current.is_some() { 108. } else { self.look.light },
+            if current.is_some() { 78. } else { self.look.light },
             current.is_some(),
         );
     }

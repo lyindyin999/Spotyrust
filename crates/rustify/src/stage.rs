@@ -510,7 +510,7 @@ impl Desk {
             ui.opacity = t;
             let b = Rect { min: a.min + vec2(0., 52.), max: a.max - vec2(0., 12.) };
             let (w, h) = (b.width(), b.height());
-            let gap = if w < 760. { 28. } else { 48. };
+            let gap = (28. + (w - 560.) * 0.06).clamp(28., 48.);
             if words && w < 560. {
                 // No room for both: the words take the place of the cover.
                 let deck = w.min(480.);
@@ -521,7 +521,7 @@ impl Desk {
             } else if words || w < 560. {
                 let col = if words { (w * 0.36).clamp(256., 400.) } else { w };
                 let z = col.min(h - DECK - 24.).max(80.);
-                let top = (h - z - 24. - DECK) * 0.5;
+                let top = (h - z - 24. - DECK) * 0.5 + 84. * fade;
                 self.stage_art(ui, sub(b, if words { 0. } else { (col - z) * 0.5 }, top, z, z));
                 self.deck(ui, sub(b, 0., top + z + 8., col, DECK));
                 if let (Some(t), true) = (&playing, words) {
@@ -601,9 +601,14 @@ impl Desk {
             }
         });
         let fade: f32 = ui.ctx.get(Id::new("stage-fade"));
-        let shift = 76. * (2. * fade - 1.).max(0.);
+        let title_size = (22. + (w - 280.) / 32.).clamp(22., 27.);
+        let l = clamp(ui, name, title_size, Weight::Bold, (w - 48.).max(1.), 2);
+        // Centre the visible title and artist together when the controls recede.
+        let u = (2. * fade - 1.).clamp(0., 1.);
+        let stacked = ui.available().width() < 560.;
+        let offset = if stacked { -16. } else { DECK * 0.5 + 16. - (172. - l.size.y) * 0.5 };
+        let shift = offset * u * u * (3. - 2. * u);
         let a = a.translate(vec2(0., shift));
-        let l = clamp(ui, name, if w < 360. { 22. } else { 28. }, Weight::Bold, w - 48., 2);
         // The title grows upwards, so everything under it stays put.
         ui.painter().text(vec2(a.left(), (a.top() + 72. - l.size.y).round()), &l, WHITE);
         let low = sub(a, 0., 76., w, 24.);
@@ -630,7 +635,7 @@ impl Desk {
             }
             if fade >= 0.5 { return; }
             ui.opacity *= 1. - 2. * fade;
-            self.heart(ui, "stage-like", sub(a, w - 38., 36., 38., 38.), t, 1.)
+            self.heart(ui, "stage-like", sub(a, w - 36., (54. - l.size.y * 0.5).round(), 36., 36.), t, 1.)
         } else {
             text(ui, low, tr("Press play for Liked Songs"), 16., Weight::Regular, MUTED)
         }
@@ -639,8 +644,8 @@ impl Desk {
         } else {
             self.progress(ui, sub(a, -4., 112., w + 8., 32.));
         }
-        self.transport(ui, vec2(a.center().x, a.top() + 176.), if w < 300. { 0.9 } else { 1.1 });
-        let y = 220.;
+        self.transport(ui, vec2(a.center().x, a.top() + 176.), (w / 300.).clamp(0.82, 1.06));
+        let y = DECK - 36.;
         self.volume(ui, sub(a, -6., y + 1., (w - 128.).min(170.), 34.));
         let words = self.v.stage.mode == 1;
         if icon(ui, "stage-words", sub(a, w - 108., y, 36., 36.), Icon::Lyrics, tr("Lyrics"), words) {

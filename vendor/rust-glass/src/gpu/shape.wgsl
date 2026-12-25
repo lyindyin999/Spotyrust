@@ -94,8 +94,8 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
         let mid = (s.rect.xy + s.rect.zw) * 0.5;
         let span = max(s.rect.zw - s.rect.xy, vec2f(1.0));
         let delta = o.p - mid;
-        let w = 1.0 + 0.052 * dot(delta / span, tilt);
-        let projected = mid + span * tilt * 0.014
+        let w = 1.0 + 0.038 * dot(delta / span, tilt);
+        let projected = mid + span * tilt * 0.010
             + (delta - tilt * dot(delta, tilt) * 0.012) / w;
         // Perspective-correct interpolation across both triangles.
         o.pos = to_ndc(projected) * w;
@@ -200,7 +200,7 @@ fn fs(in: VOut) -> @location(0) vec4f {
                 let tilt = s.color2.xy;
                 let uv = (p - center) / max(half, vec2f(1.0));
                 let dist = dot(uv, vec2f(0.85, 0.38)) - dot(tilt, vec2f(0.88, 0.42));
-                let sheen = exp(-7.0 * dist * dist) * min(length(tilt), 1.0) * 0.135;
+                let sheen = exp(-7.0 * dist * dist) * min(length(tilt), 1.0) * 0.065;
                 color = vec4f(mix(color.rgb, vec3f(1.0), sheen), color.a);
             }
         } else {
