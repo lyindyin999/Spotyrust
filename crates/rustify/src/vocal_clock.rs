@@ -44,12 +44,18 @@ impl Desk {
             (cue.start_ms, limit)
         };
         if let Some(device) = &self.audio.presentation {
-            if self.audio.audio_loading || now >= limit || limit.saturating_sub(start) < 280 {
+            if self.audio.audio_loading || now >= limit {
                 return now;
             }
             // Remove the user's display offset only for the audio lookup.
             // Cue boundaries remain on the adjusted lyric timeline.
             let heard = now.saturating_add_signed(-(self.extra.offset as i64));
+            // Keep the analysis history warm through rapid passages without
+            // delaying short syllables.
+            if limit.saturating_sub(start) < 280 {
+                device.rest_delay_ms(heard, 0, 0);
+                return now;
+            }
             let delay = device.rest_delay_ms(heard, now.saturating_sub(start), limit - now);
             return now.saturating_sub(delay);
         }

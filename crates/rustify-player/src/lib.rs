@@ -3,6 +3,7 @@
 //! read immutable snapshots.
 
 mod ab_repeat;
+mod rest_cache;
 pub use ab_repeat::{AbRepeat, AbRepeatAction, MIN_AB_GAP_MS};
 
 use rustify_audio::{DecodedAudio, Player as AudioOutput, StreamDecoder};
@@ -1566,7 +1567,12 @@ impl Engine {
         self.state.presentation = player.presentation_clock();
         self.publish();
         self.player = Some(player);
+        let hints = self.state.presentation.as_ref().and_then(|clock| {
+            let track = self.state.now_playing.as_ref()?;
+            rest_cache::Session::start(&self.rt, &track.uri, duration_ms, clock)
+        });
         self.run_active(duration_ms);
+        if let Some(session) = hints { session.finish(&self.rt); }
     }
 
     fn begin_track(&mut self, track: Track) -> Track {

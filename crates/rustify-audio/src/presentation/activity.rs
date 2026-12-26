@@ -28,6 +28,22 @@ impl History {
         self.event(begin / SLOT_MS).store((begin << 8) | length.min(HOLD), Ordering::Relaxed);
     }
 
+    pub(super) fn snapshot(&self) -> Vec<u64> {
+        self.events.iter().map(|e| e.load(Ordering::Relaxed))
+            .filter(|&item| item != 0).collect()
+    }
+
+    pub(super) fn restore(&self, marks: &[u64], duration: u64) {
+        for &item in marks.iter().take(SLOTS) {
+            let begin = item >> 8;
+            let length = item & 255;
+            if begin == 0 || begin >= duration || !(1..=HOLD).contains(&length) { continue; }
+            // A live observation always wins over a late disk read.
+            let _ = self.event(begin / SLOT_MS).compare_exchange(
+                0, item, Ordering::Relaxed, Ordering::Relaxed);
+        }
+    }
+
     // A deterministic function of heard time, independent of display FPS.
     // The delay ramps up at 1 ms/ms and recovers at most 0.5 ms/ms.
     pub(super) fn delay(&self, now: u64, elapsed: u64, left: u64) -> u64 {
@@ -52,6 +68,7 @@ impl History {
 pub(crate) struct Detector {
     next: u64,
     epoch: u64,
+    focus: super::focus::Focus,
     high: f32,
     low: f32,
     power: f32,
@@ -80,15 +97,21 @@ impl Detector {
         let (fast, slow) = (coeff(3600.), coeff(260.));
         let window = (rate / 100) as usize;
         for (i, frame) in pcm.chunks_exact(channels).take((end - first) as usize).enumerate() {
-            let x = if channels == 1 { frame[0] } else { (frame[0] + frame[1]) * 0.5 };
-            let x = if x.is_finite() { x.clamp(-2., 2.) } else { 0. };
-            self.high += fast * (x - self.high);
-            self.low += slow * (x - self.low);
-            self.power += (self.high - self.low).powi(2);
+            if channels == 2 {
+                self.focus.push(&clock.0.plan, frame[0], frame[1]);
+            } else {
+                let x = if channels == 1 { frame[0] } else { (frame[0] + frame[1]) * 0.5 };
+                let x = if x.is_finite() { x.clamp(-2., 2.) } else { 0. };
+                self.high += fast * (x - self.high);
+                self.low += slow * (x - self.low);
+                self.power += (self.high - self.low).powi(2);
+            }
             self.count += 1;
             if self.count == window {
                 let t = (first + i as u64 + 1).saturating_mul(1000) / rate;
-                self.tick(history, t, self.power / window as f32);
+                let power = if channels == 2 { self.focus.power(&clock.0.plan) }
+                    else { self.power / window as f32 };
+                self.tick(history, t, power);
                 self.power = 0.;
                 self.count = 0;
             }
@@ -139,6 +162,39 @@ mod tests {
             first = end;
         }
         c
+    }
+
+    #[test]
+    fn side_accompaniment_does_not_hide_a_center_break() {
+        let c = PresentationClock::new(48000);
+        c.rest_delay_ms(0, 0, 1000);
+        let mut detector = Detector::default();
+        for n in 0..60 {
+            let mut data = [0.; 960];
+            for i in 0..480 {
+                let t = (n * 480 + i) as f32 * std::f32::consts::TAU / 48000.;
+                let center = if (20..40).contains(&n) { 0. } else { 0.15 * (800. * t).sin() };
+                data[2*i] = center + 0.45 * (2100. * t).sin();
+                data[2*i+1] = center;
+            }
+            let start = n as u64 * 480;
+            detector.observe(&c, 0, start, start + 480, 2, &data);
+        }
+        assert!(c.rest_delay_ms(360, 360, 640) >= 70);
+        assert_eq!(c.rest_delay_ms(100, 100, 900), 0);
+        assert_eq!(c.rest_delay_ms(700, 700, 300), 0);
+    }
+
+    #[test]
+    fn restored_events_are_bounded_and_do_not_override_live_measurements() {
+        let c = PresentationClock::new(48000);
+        c.0.activity.put(100, 80);
+        c.import_rests(&[(100 << 8) | 10, (500 << 8) | 90, (750 << 8) | 255, u64::MAX], 1000);
+        let d = PresentationClock::new(48000);
+        d.import_rests(&c.export_rests(), 1000);
+        assert_eq!(d.export_rests().len(), 2);
+        assert_eq!(d.rest_delay_ms(180, 180, 820), 80);
+        assert_eq!(d.rest_delay_ms(590, 590, 410), 90);
     }
 
     #[test]

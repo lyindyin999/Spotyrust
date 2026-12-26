@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}};
 use std::time::{Duration, Instant};
 
 pub(crate) mod activity;
+mod focus;
 
 // Retain enough scheduled blocks for high latency routes with small buffers.
 const CAPACITY: usize = 2048;
@@ -20,6 +21,7 @@ struct Timeline {
     rate: u64,
     epoch: AtomicU64,
     activity: activity::History,
+    plan: focus::Plan,
     blocks: Mutex<VecDeque<Block>>,
 }
 
@@ -32,6 +34,7 @@ impl PresentationClock {
             rate: rate.max(1) as u64,
             epoch: AtomicU64::new(0),
             activity: activity::History::new(),
+            plan: focus::Plan::new(rate),
             blocks: Mutex::new(VecDeque::with_capacity(CAPACITY)),
         }))
     }
@@ -76,6 +79,15 @@ impl PresentationClock {
         }
         if blocks.len() == CAPACITY { blocks.pop_front(); }
         blocks.push_back(Block { at, first, end });
+    }
+
+    /// Called only on background workers. The output thread never waits for I/O.
+    pub fn export_rests(&self) -> Vec<u64> {
+        self.0.activity.snapshot()
+    }
+
+    pub fn import_rests(&self, marks: &[u64], duration: u64) {
+        self.0.activity.restore(marks, duration);
     }
 
     pub fn rest_delay_ms(&self, heard: u64, elapsed: u64, left: u64) -> u64 {
