@@ -20,6 +20,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 install -m 755 "$BIN" "$APP/Contents/MacOS/spotyrust"
 install -m 755 "$CLI" "$APP/Contents/MacOS/rustify-cli"
+install -m 644 "$ROOT/crates/rustify/src/align.py" "$APP/Contents/Resources/align.py"
 install -m 644 "$ROOT/assets/spotyrust.icns" "$APP/Contents/Resources/spotyrust.icns"
 install -m 644 "$ROOT/README.md" "$APP/Contents/Resources/README.md" 2>/dev/null || true
 
@@ -80,6 +81,9 @@ ZIP="$OUT/spotyrust-${VERSION}-macos-${ARCH}.zip"
 rm -f "$DMG" "$ZIP"
 mkdir -p "$OUT/dmg-stage"
 cp -R "$APP" "$OUT/dmg-stage/"
+if [[ "$ARCH" == arm64 ]]; then
+    install -m 755 "$ROOT/scripts/install-alignment.command" "$OUT/dmg-stage/Install Lyrics 3.2.command"
+fi
 ln -s /Applications "$OUT/dmg-stage/Applications"
 # CI disk images can remain transiently busy while macOS finishes mounting.
 # Retry only contention. Surface every other failure immediately.

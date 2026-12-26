@@ -11,6 +11,7 @@ pub enum DownloadOutcome {
 }
 
 pub enum Event {
+    Aligned(Route, Arc<Page>, Arc<Page>),
     Outputs(Vec<(String, String)>),
     Account(String, String),
     Saved(String, u64, bool),

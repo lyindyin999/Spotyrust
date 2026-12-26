@@ -90,3 +90,21 @@ jobs:
           name: spotyrust-cross-arm64
           path: dist/macos/*.dmg
           if-no-files-found: error
+
+  model-check:
+    name: Verify local alignment models
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[check-models]') && github.ref == 'refs/heads/dev/lyrics-engine-2026-12-24'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test model installation and inference on synthetic input
+        run: |
+          mkdir -p scripts/spotyrust.app/Contents/Resources
+          cp crates/rustify/src/align.py scripts/spotyrust.app/Contents/Resources/
+          bash scripts/install-alignment.command

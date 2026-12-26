@@ -1673,6 +1673,12 @@ impl Desk {
                     }
                     ctx.request_repaint();
                 }
+                Event::Aligned(route, original, aligned) => {
+                    if self.pages.get(&route).is_some_and(|p| Arc::ptr_eq(p, &original)) {
+                        self.pages.insert(route, aligned);
+                        ctx.request_repaint();
+                    }
+                }
                 Event::Page(r, id, result) => {
                     if self.loading.get(&r) != Some(&id) {
                         continue;
@@ -1768,6 +1774,11 @@ impl Desk {
                             };
                             // A search shows folders too, so any of them can change it.
                             let (library, any) = (r == Route::library(), matches!(r, Route::Library(_)));
+                            if let Route::Lyrics(uri) = &r {
+                                if let Some(track) = self.audio.now_playing.as_ref().filter(|t| t.uri == *uri) {
+                                    alignment::schedule(self.jobs.clone(), r.clone(), p.clone(), track.duration_ms);
+                                }
+                            }
                             self.pages.insert(r, p);
                             if any {
                                 self.v.found = Default::default()
