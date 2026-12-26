@@ -81,7 +81,19 @@ rm -f "$DMG" "$ZIP"
 mkdir -p "$OUT/dmg-stage"
 cp -R "$APP" "$OUT/dmg-stage/"
 ln -s /Applications "$OUT/dmg-stage/Applications"
-hdiutil create -fs HFS+ -volname "spotyrust ${VERSION}" -srcfolder "$OUT/dmg-stage" -ov -format UDZO "$DMG" >/dev/null
+# CI disk images can remain transiently busy while macOS finishes mounting.
+# Retry only contention. Surface every other failure immediately.
+for attempt in 1 2 3 4; do
+    if detail=$(hdiutil create -fs HFS+ -volname "spotyrust ${VERSION}" -srcfolder "$OUT/dmg-stage" -ov -format UDZO "$DMG" 2>&1); then
+        break
+    fi
+    printf '%s\n' "$detail" >&2
+    if [[ "$detail" != *"Resource busy"* || "$attempt" == 4 ]]; then
+        exit 1
+    fi
+    sleep "$((attempt * 3))"
+done
+hdiutil verify "$DMG" >/dev/null
 rm -rf "$OUT/dmg-stage"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 echo "Created:"
