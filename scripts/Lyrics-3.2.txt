@@ -1,0 +1,29 @@
+Spotyrust • Lyrics Engine 3.2
+
+1. Drag spotyrust.app to Applications.
+2. For optional local word alignment, run Install Lyrics 3.2.command from
+   this disk image. You need Apple Silicon, Python 3 with venv and pip,
+   an internet connection and several GB of free storage. The installer
+   creates a private environment and tests both models before enabling them.
+3. Restart spotyrust. Play a song and open lyrics or wait five seconds.
+   An MMS count identifies the number of updated lines. Matching may
+   finish after playback. Repeated plays can reuse saved timestamps.
+
+No model is required for regular playback, immersion or standard lyrics.
+The optional analysis uses local audio files or an existing audio cache.
+Only identifiers derived from the track and timestamps are cached by this
+feature. There is no upload of audio or lyrics to a transcription service.
+Tracks without usable timed lines or decodable local audio use normal lyrics.
+The model is designed for speech. Singing and overlapping vocals can be
+inaccurate. CPU and memory use can increase during analysis.
+
+Disable by removing the ready file from ~/.spotyrust-align-3.2 and restarting.
+Remove the whole folder to delete the models, environment and timing cache.
+Use Go > Go to Folder in Finder to open the folder.
+
+Hybrid Demucs • Défossez, 2021
+https://docs.pytorch.org/audio/2.8/generated/torchaudio.pipelines.HDEMUCS_HIGH_MUSDB_PLUS.html
+MMS_FA • Pratap et al., Scaling Speech Technology to 1,000+ Languages, 2023
+https://docs.pytorch.org/audio/2.8/generated/torchaudio.pipelines.MMS_FA.html
+MMS_FA weights are for non-commercial use under CC BY-NC 4.0.
+https://creativecommons.org/licenses/by-nc/4.0/

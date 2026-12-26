@@ -82,6 +82,7 @@ rm -f "$DMG" "$ZIP"
 mkdir -p "$OUT/dmg-stage"
 cp -R "$APP" "$OUT/dmg-stage/"
 if [[ "$ARCH" == arm64 ]]; then
+    install -m 644 "$ROOT/scripts/Lyrics-3.2.txt" "$OUT/dmg-stage/Lyrics 3.2.txt"
     install -m 755 "$ROOT/scripts/install-alignment.command" "$OUT/dmg-stage/Install Lyrics 3.2.command"
 fi
 ln -s /Applications "$OUT/dmg-stage/Applications"

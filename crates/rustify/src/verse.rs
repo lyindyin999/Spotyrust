@@ -80,7 +80,10 @@ impl Desk {
         }
         let sweep_time = if old { now } else { self.vocal_time(l, now) };
         let width = a.width().min(1380.);
-        let size = if big {
+        let immersive: bool = ui.ctx.get(Id::new("stage-idle"));
+        let size = if immersive {
+            (width * 0.062).clamp(34., 80.).min(a.height() * 0.24)
+        } else if big {
             (width * 0.045).clamp(29., 64.)
         } else {
             20.
@@ -110,7 +113,7 @@ impl Desk {
             Weight::Medium,
             MUTED,
         );
-        ui.in_rect(("verse", &song.uri, big), b, |ui| {
+        ui.in_rect(("verse", &song.uri, big, immersive), b, |ui| {
             let id = ui.make_id(("metric", wrap.to_bits(), size.to_bits(), l.lines.len()));
             let pad = size * 0.78;
             // Cache cumulative offsets once per layout. Scrolling then costs

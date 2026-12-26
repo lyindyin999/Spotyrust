@@ -606,11 +606,13 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->bool{
     let lines=&l.lines[..l.lines.len().min(2048)];
     let page_id=Arc::as_ptr(page.unwrap()) as usize;
     ui.in_rect(("mini-lyrics",snapshot.track_key.as_str(),page_id),b,|ui|{
-        let style=TextStyle::new(17.).weight(Weight::Bold).wrap((b.width()-12.).max(8.));
-        let id=ui.make_id(("lyrics-metrics",b.width().to_bits(),lines.len()));
+        let idle: bool = ui.ctx.get(Id::new("stage-idle"));
+        let size = if idle { 22. } else { 17. };
+        let style=TextStyle::new(size).weight(Weight::Bold).wrap((b.width()-12.).max(8.));
+        let id=ui.make_id(("lyrics-metrics",b.width().to_bits(),lines.len(),idle));
         let heights:Rc<Vec<f32>>=ui.ctx.try_get(id).unwrap_or_else(||{
             let v:Rc<Vec<f32>>=Rc::new(lines.iter().map(|line|
-                ui.layout_text(&line.words,&style).size.y.max(17.)+12.).collect());
+                ui.layout_text(&line.words,&style).size.y.max(size)+12.).collect());
             ui.ctx.set(id,v.clone());v
         });
         let manual=ui.make_id("manual");
@@ -637,7 +639,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->bool{
                     let motion=on && snapshot.animate_dots && !ui.ctx.theme.reduce_motion;
                     let elapsed=motion.then(||now.saturating_sub(line.start_ms));
                     let cx=if l.is_rtl {r.right()-18.} else {r.left()+18.};
-                    verse::dots(ui,cx,r.center().y,17.,color,elapsed);
+                    verse::dots(ui,cx,r.center().y,size,color,elapsed);
                     if motion && snapshot.playing {
                         ui.ctx.request_repaint_after(Duration::from_millis(16));
                     }
@@ -677,7 +679,15 @@ pub fn draw(
     artwork: impl FnOnce(&mut Ui, Rect),
 ) -> Option<MiniAction> {
     use rustify_player::{AbRepeatAction,MIN_AB_GAP_MS};
-    let escape=ctx.input.take_key(Key::Escape);
+    let input = shell::activity(ctx);
+    let was_idle: bool = ctx.get(Id::new("stage-idle"));
+    let idle = shell::immersion_due(ctx, snapshot.playing && snapshot.has_track && !snapshot.loading, input);
+    let escape=ctx.input.take_key(Key::Escape) && !was_idle;
+    if was_idle && input {
+        ctx.input.pressed = false;
+        ctx.input.secondary_clicked = false;
+        ctx.input.double_clicked = false;
+    }
     let a=ctx.screen;
     let compact=if snapshot.lyrics.open {rect(a.left(),a.top(),a.width(),LYRICS_HEADER_H.min(a.height()))} else {a};
     let l=layout(compact);
@@ -685,6 +695,29 @@ pub fn draw(
     let cover=l.shape==MiniShape::Cover;
     let art=artwork_bounds(l);
     let radius=artwork_radius(art);
+    if idle {
+        Panel::new("mini-immersion",a.expand(32.)).padding(32.).corner(0.).show(ctx,|ui| {
+            let lyrics = snapshot.lyrics.open && a.height() >= 218.;
+            let tall = !lyrics && a.height() >= 238.;
+            let side = if tall { (a.height()-100.).min(a.width()-32.) } else { 64. };
+            let y = if tall { (a.height()-side-74.)*0.5 } else if lyrics { 12. } else { (a.height()-side)*0.5 };
+            let x = if tall { (a.width()-side)*0.5 } else { 12. };
+            let bounds = sub(a,x,y,side,side);
+            let mask = ui.mask;
+            ui.mask = ui.painter().add_mask(bounds,12.,false,rust_glass::paint::Feather::default());
+            artwork(ui,bounds);
+            ui.mask = mask;
+            let tx = if tall { 14. } else { x+side+12. };
+            let ty = if tall { y+side+8. } else { y+4. };
+            let width = (a.width()-tx-12.).max(1.);
+            text(ui,sub(a,tx,ty,width,30.),&snapshot.title,if tall { 23. } else { 19. },Weight::Bold,WHITE);
+            text(ui,sub(a,tx,ty+30.,width,22.),&snapshot.artist,15.,Weight::Medium,Color::white(0.8));
+            if lyrics {
+                mini_lyrics_panel(ui,sub(a,10.,86.,a.width()-20.,a.height()-96.),snapshot);
+            }
+        });
+        return None;
+    }
     let mut action=None;
     // chrome::native_frame enables DPI-aware DWM rounding. Paint through
     // the client edges; a GDI region would disable antialiased corners.

@@ -489,6 +489,56 @@ impl Desk {
             self.connect_transfer(ui.ctx, &from, &to, paused);
         }
     }
+    /// Temporary presentation only. The navigation stack, panes, scroll
+    /// offsets and expanded player mode are untouched.
+    pub(super) fn immersion(&mut self, ctx: &mut Context, screen: Rect, opacity: f32) {
+        let Some(song) = self.audio.now_playing.clone() else { return };
+        let key = Route::Lyrics(song.uri.clone());
+        if song.uri.starts_with("spotify:track:") || local_files::is_local_uri(&song.uri) {
+            self.ensure(&key);
+        }
+        let timed = matches!(self.pages.get(&key).map(Arc::as_ref),
+            Some(Page::Lyrics(l)) if l.sync_type != "UNSYNCED" && l.lines.iter().any(|x| !x.words.is_empty()));
+        let margin = (screen.width() * 0.045).clamp(18., 76.);
+        let a = screen.shrink(margin.min(screen.height() * 0.08));
+        region(ctx, "immersion", a, |ui| {
+            ui.opacity = opacity;
+            let (w,h) = (a.width(), a.height());
+            let wide = w >= 680. && h >= 330.;
+            let gap = (w * 0.05).clamp(20., 80.);
+            let column = if timed && wide { (w * 0.36).min(510.) }
+                else if wide { (w * 0.48).min(720.) } else { w };
+            let title_size = (w * 0.035).clamp(30., 54.).min(h * 0.14);
+            let by_size = (title_size * 0.59).clamp(17., 30.);
+            let name = item_title(&song.uri, &song.title);
+            let text_width = if !timed && wide { w - column - gap } else { column };
+            let title = clamp(ui, name, title_size, Weight::Bold, text_width, if wide { 2 } else { 1 });
+            let by = clamp(ui, &song.artist_names, by_size, Weight::Medium, text_width, 1);
+            let meta = title.size.y + by.size.y + 10.;
+            let (x,y) = if wide && !timed {
+                let z = column.min(h);
+                self.now_art(ui, sub(a, (column-z)*0.5, (h-z)*0.5, z, z));
+                (column+gap, (h-meta)*0.5)
+            } else if timed && !wide {
+                (0.,0.)
+            } else {
+                let z = column.min((h-meta-24.).max(0.));
+                let top = (h-z-meta-24.)*0.5;
+                if z >= 48. { self.now_art(ui, sub(a, (column-z)*0.5, top, z, z)); }
+                (0., top+z+24.)
+            };
+            ui.painter().text(a.min + vec2(x,y), &title, WHITE);
+            ui.painter().text(a.min + vec2(x,y+title.size.y+10.), &by, Color::white(0.78));
+            if timed {
+                let panel = if wide { sub(a, column+gap, 0., w-column-gap, h) }
+                    else { sub(a, 0., meta+14., w, (h-meta-14.).max(1.)) };
+                if panel.height() > 84. {
+                    self.verse(ui, panel, &song, self.audio.position_ms, true, false);
+                }
+            }
+        });
+    }
+
     /// The big player: cover with its title and controls right beside it. Mode 1 adds the lyrics.
     pub fn stage(&mut self, ctx: &mut Context, area: Rect, t: f32) {
         let playing = self.audio.now_playing.clone();

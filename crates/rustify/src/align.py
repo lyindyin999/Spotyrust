@@ -59,6 +59,47 @@ def separate(audio, rate, net, sr, torch, ta):
             break
     return ta.functional.resample(out / weight.clamp_min(1e-5), sr, 16000)
 
+def split_rests(text, roman, items, spans, marks, begin, step, voice):
+    # A CTC blank can be a sustained vowel. Only split at a verified quiet
+    # valley and a reversible text boundary, never inside a UTF-8 character.
+    result = []
+    raw = text.encode()
+    for (byte, word), tokens, (_, start, end) in zip(items, spans, marks):
+        raw_start = byte
+        piece = raw[byte:].decode().split()[0]
+        if len(tokens) == len(word) and len(piece) < 80:
+            for j in range(1, len(tokens)):
+                a = round(begin + step * tokens[j-1].end)
+                b = round(begin + step * tokens[j].start)
+                if b-a < 210 or not start < a < b < end:
+                    continue
+                left, right = max(0,(a-begin)*16), (b-begin)*16
+                middle = voice[left+640:right-640]
+                nearby = voice[max(0,left-1280):right+1280]
+                if not len(middle) or middle.square().mean() >= nearby.square().mean() * .025:
+                    continue
+                cut = next((k for k in range(1,len(piece)) if not unicodedata.combining(piece[k])
+                            and normalized(piece[:k],roman) == word[:j]
+                            and normalized(piece[k:],roman) == word[j:]), None)
+                if cut is not None:
+                    result.append([byte,start,a])
+                    byte = raw_start + len(piece[:cut].encode())
+                    start = b
+        result.append([byte,start,end])
+    return result
+
+def audio_bytes(raw):
+    # Skip metadata pages only when a later Vorbis identification page exists.
+    pos = 0
+    while raw[pos:pos+4] == b"OggS" and pos + 27 <= len(raw):
+        body = pos + 27 + raw[pos+26]
+        if raw[body:body+7] == b"\x01vorbis":
+            return raw[pos:]
+        pos = body + sum(raw[pos+27:body])
+        if pos > 65536:
+            break
+    return raw
+
 def run():
     import torch, torchaudio as ta, soundfile as sf, uroman
     torch.set_num_threads(2)
@@ -81,7 +122,7 @@ def run():
     torch.hub.download_url_to_file = offline
     os.nice(10)
     spec = json.loads(sys.stdin.buffer.readline(2**20))
-    source = io.BytesIO(sys.stdin.buffer.read(96*1024*1024))
+    source = io.BytesIO(audio_bytes(sys.stdin.buffer.read(96*1024*1024)))
     roman = uroman.Uroman()
     result = []
     with torch.inference_mode(), sf.SoundFile(source) as f:
@@ -114,7 +155,7 @@ def run():
                 continue
             marks = boundaries(items, spans, begin, len(voice)/16/emission.size(1), start, end)
             if marks:
-                result.append([index, marks])
+                result.append([index, split_rests(text, roman, items, spans, marks, begin, len(voice)/16/emission.size(1), voice)])
     print(json.dumps(result, separators=(",", ":")))
 
 if __name__ == "__main__":

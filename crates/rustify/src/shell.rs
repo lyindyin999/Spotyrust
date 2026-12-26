@@ -24,6 +24,42 @@ fn shelf_at(w: f32, room: f32) -> Option<f32> {
     (w > (RAIL + SHELF_MIN) * 0.5).then(|| w.clamp(SHELF_MIN, room.max(SHELF_MIN)))
 }
 
+const IDLE_SECONDS: f64 = 5.;
+
+fn deadline(last: Option<f64>, now: f64, enabled: bool, input: bool) -> (f64, f64) {
+    let last = last.filter(|&t| enabled && !input && t <= now).unwrap_or(now);
+    (last, (IDLE_SECONDS - (now - last)).max(0.))
+}
+
+pub(super) fn activity(ctx: &Context) -> bool {
+    let i = &ctx.input;
+    i.delta.x != 0. || i.delta.y != 0. || i.down || i.pressed || i.released
+        || i.secondary_clicked || i.back || i.forward || !i.keys.is_empty()
+        || !i.text.is_empty() || i.preedit.is_some() || i.scroll.x != 0. || i.scroll.y != 0.
+}
+
+pub(super) fn immersion_due(ctx: &mut Context, enabled: bool, input: bool) -> bool {
+    let id = Id::new("stage-last-input");
+    let (last, remaining) = deadline(ctx.try_get::<f64>(id), ctx.time, enabled, input);
+    ctx.set(id, last);
+    if enabled && remaining > 0. {
+        ctx.request_repaint_after(Duration::from_secs_f64(remaining));
+    }
+    let idle = enabled && remaining == 0.;
+    ctx.set(Id::new("stage-idle"), idle);
+    idle
+}
+
+#[test]
+fn idle_timer_resets_on_activity_pause_and_modal_windows() {
+    assert_eq!(deadline(None, 42., true, false), (42., 5.));
+    assert_eq!(deadline(Some(42.), 47., true, false).1, 0.);
+    assert_eq!(deadline(Some(42.), 48., true, true).1, 5.);
+    assert_eq!(deadline(Some(42.), 60., false, false), (60., 5.));
+    assert_eq!(deadline(Some(60.), 62., true, false).1, 3.);
+    assert_eq!(deadline(Some(60.), 0., true, false).1, 5.);
+}
+
 impl Desk {
     /// Closes the topmost thing, one per press.
     fn escape(&mut self, ctx: &mut Context) {
@@ -294,25 +330,24 @@ impl Desk {
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
         #[cfg(feature = "lab")]
         self.lab_keys(ctx);
-        let input = &ctx.input;
-        let activity = input.delta.x != 0. || input.delta.y != 0. || input.down || input.pressed
-            || input.secondary_clicked || !input.keys.is_empty() || input.scroll.x != 0. || input.scroll.y != 0.;
-        let show_news = self.begin(ctx);
-        let eligible = self.v.expanded && self.v.stage.mode == 0 && self.audio.is_playing()
-            && self.audio.now_playing.is_some() && self.v.pane == Pane::None && self.v.menu.is_none()
-            && self.v.artist_modal.is_none() && self.v.credits.is_none() && !self.dj.open && !self.updater.visible();
-        let clock = Id::new("stage-last-input");
-        let last = ctx.try_get::<f64>(clock).unwrap_or(ctx.time);
-        let last = if activity || !eligible { ctx.time } else { last };
-        ctx.set(clock, last);
-        let remaining = 5. - (ctx.time - last);
-        if eligible && remaining > 0. {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+        let input = activity(ctx);
+        let was_idle: bool = ctx.get(Id::new("stage-idle"));
+        let editing = self.v.editing || self.v.library_typing || self.dj.editing;
+        if was_idle && input {
+            // Dismiss without activating controls underneath the artwork.
+            ctx.input.take_key(Key::Escape);
+            ctx.input.pressed = false;
+            ctx.input.secondary_clicked = false;
+            ctx.input.double_clicked = false;
         }
-        let idle = eligible && remaining <= 0.;
+        let show_news = self.begin(ctx);
+        let eligible = self.audio.is_playing() && self.audio.now_playing.is_some()
+            && !self.audio.audio_loading && !editing && !show_news && !ctx.any_active()
+            && self.v.menu.is_none() && self.v.artist_modal.is_none()
+            && self.v.credits.is_none() && !self.dj.open && !self.updater.visible();
+        let idle = immersion_due(ctx, eligible, input);
         let fade = ctx.animate_bool(Id::new("stage-idle-fade"), idle, Tuning::new(0.52, 1.)).clamp(0., 1.);
-        ctx.set(Id::new("stage-idle"), idle);
-        ctx.set(Id::new("stage-fade"), if !eligible { 0f32 } else if ctx.theme.reduce_motion { if idle { 1f32 } else { 0. } } else { fade });
+        ctx.set(Id::new("stage-fade"), 0f32);
         let active = self.v.expanded && self.v.stage.mode == 0 && self.audio.now_playing.is_some()
             && !ctx.theme.reduce_motion;
         let screen = ctx.screen;
@@ -323,6 +358,11 @@ impl Desk {
         let tilt = ctx.animate_vec2(Id::new("stage-spring"), target, Tuning::new(0.38, 1.)).value();
         ctx.set(Id::new("stage-tilt"), if active { tilt } else { vec2(0., 0.) });
         self.backdrop(ctx, g);
+        if idle {
+            let opacity = if ctx.theme.reduce_motion || self.extra.reduce { 1. } else { 0.55 + 0.45 * fade };
+            self.immersion(ctx, screen, opacity);
+            return;
+        }
         self.layout(ctx);
         self.overlays(ctx, show_news);
         #[cfg(feature = "lab")]
