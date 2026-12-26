@@ -16,6 +16,11 @@ impl Desk {
     }
 
     pub(super) fn vocal_time(&mut self, l: &lyrics::Lyrics, now: u64) -> u64 {
+        // The meter measures the mix before device buffering. Applying it
+        // to an audible position would combine two different points in time.
+        if self.audio.presentation.is_some() {
+            return now;
+        }
         let Some(i) = playback::active_line(l, now) else {
             return now;
         };

@@ -73,6 +73,11 @@ impl Desk {
         }
         let now = self.lyric_time(pos, old);
         let active = active_line(l, now);
+        if !old && self.audio.is_playing() && !self.audio.audio_loading {
+            if let Some(ms) = spotyrust_lyrics::next_line_delay(l, active, now) {
+                ui.ctx.request_repaint_after(Duration::from_millis(ms.min(1000)));
+            }
+        }
         let sweep_time = if old { now } else { self.vocal_time(l, now) };
         let width = a.width().min(1380.);
         let size = if big {

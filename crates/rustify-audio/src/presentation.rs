@@ -52,10 +52,21 @@ impl PresentationClock {
                 blocks.clear();
             } else if first == prev.end {
                 let expected = prev.at + Duration::from_secs_f64((prev.end - prev.first) as f64 / self.0.rate as f64);
-                // Ignore small timestamp jitter. Preserve real gaps between blocks.
-                if at < expected || at.duration_since(expected) < Duration::from_millis(2) {
+                // Ignore jitter in either direction. A transient late report must
+                // not permanently delay every subsequent presentation timestamp.
+                let jitter = Duration::from_millis(2);
+                if at < expected {
+                    let lead = expected.duration_since(at);
+                    let block = expected.duration_since(prev.at);
+                    at = if lead < jitter { expected } else {
+                        expected - lead.min(block / 2)
+                    };
+                } else if at.duration_since(expected) < jitter {
                     at = expected;
                 }
+            } else {
+                // A skipped callback must not break the ordered lookup.
+                at = at.max(prev.at);
             }
         }
         if blocks.len() == CAPACITY { blocks.pop_front(); }
@@ -81,6 +92,22 @@ impl PresentationClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transient_lateness_recovers_without_rewinding() {
+        let c = PresentationClock::new(48000);
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        for n in 0..21 {
+            let delay = if n == 3 { 40 } else { 0 };
+            c.record(0, at(n * 10 + delay), n * 480, n * 480 + 480, 480);
+        }
+        assert_eq!(c.position_ms(at(60)), Some(30));
+        for n in 0..205 {
+            assert!(c.position_ms(at(n)) <= c.position_ms(at(n + 1)));
+        }
+        assert_eq!(c.position_ms(at(205)), Some(205));
+    }
+
     #[test]
     fn queued_audio_is_not_audible_early() {
         let c = PresentationClock::new(48000);

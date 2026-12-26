@@ -34,6 +34,30 @@ pub fn active_line(l: &Lyrics, ms: u64) -> Option<usize> {
     l.lines.partition_point(|x| x.start_ms <= ms).checked_sub(1)
 }
 
+/// Wake the view on the next line even when no sweep is animating.
+pub fn next_line_delay(l: &Lyrics, active: Option<usize>, now: u64) -> Option<u64> {
+    if l.sync_type == "UNSYNCED" {
+        return None;
+    }
+    let next = l.lines.get(active.map_or(0, |i| i.saturating_add(1)))?;
+    next.start_ms.checked_sub(now).filter(|&ms| ms > 0)
+}
+
+#[test]
+fn deadlines_follow_intro_line_boundaries_and_seeks() {
+    let mut l = Lyrics::default();
+    for start_ms in [400, 900, 900, 2000] {
+        l.lines.push(LyricLine { start_ms, ..Default::default() });
+    }
+    let delay = |now| next_line_delay(&l, active_line(&l, now), now);
+    assert_eq!(delay(399), Some(1));
+    assert_eq!(delay(900), Some(1100));
+    assert_eq!(delay(2000), None);
+    assert_eq!(delay(450), Some(450));
+    l.sync_type = "UNSYNCED".into();
+    assert_eq!(next_line_delay(&l, None, 100), None);
+}
+
 pub fn interval(l: &Lyrics, n: usize, duration: u64) -> u64 {
     let x = &l.lines[n];
     let next = l.lines.get(n + 1).map(|p| p.start_ms).unwrap_or_else(|| {

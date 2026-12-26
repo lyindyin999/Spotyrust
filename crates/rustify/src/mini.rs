@@ -638,6 +638,11 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->bool{
     center(ui,src,source,10.,Weight::Medium,MUTED);
     let now = snapshot.lyric_time;
     let active=crate::playback::active_line(l,now);
+    if snapshot.playing && !snapshot.loading {
+        if let Some(ms) = spotyrust_lyrics::next_line_delay(l, active, now) {
+            ui.ctx.request_repaint_after(Duration::from_millis(ms.min(1000)));
+        }
+    }
     let synced=l.sync_type!="UNSYNCED";
     let lines=&l.lines[..l.lines.len().min(2048)];
     let page_id=Arc::as_ptr(page.unwrap()) as usize;
