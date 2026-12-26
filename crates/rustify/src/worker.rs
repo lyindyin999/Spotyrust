@@ -90,7 +90,7 @@ impl Jobs {
                     if let Some(song) = track.as_ref() {
                         let original = tokio::time::timeout(Duration::from_secs(12), j.fetch(&r)).await;
                         let detailed = matches!(&original, Ok(Ok(Page::Lyrics(l)))
-                            if l.lines.iter().any(|line| line.syllables.len() > 1));
+                            if cue_sheet::detailed_enough(l));
                         if !detailed {
                             let reference = match &original {
                                 Ok(Ok(Page::Lyrics(l))) => Some(l),
@@ -113,12 +113,17 @@ impl Jobs {
                                         tokio::time::timeout(grace, db).await.ok().flatten(), Some(b)),
                                 },
                             };
-                            if let Some(text) = result {
+                            if let Some(text) = result.filter(|t| reference.is_none_or(|old| cue_sheet::improves(old, t))) {
                                 return Ok(Page::Lyrics(text));
                             }
                         }
-                        if !matches!(&original, Ok(Ok(Page::Lyrics(l))) if l.lines.iter().any(|line| !line.words.trim().is_empty())) {
-                            if let Some(text) = song_text::lookup(song).await {
+                        let fallback = match &original {
+                            Ok(Ok(Page::Lyrics(l))) if l.lines.iter().any(|line| !line.words.trim().is_empty()) => Some(l),
+                            _ => None,
+                        };
+                        if fallback.is_none_or(|l| l.sync_type == "UNSYNCED") {
+                            if let Some(text) = song_text::lookup(song).await
+                                .filter(|t| fallback.is_none_or(|old| cue_sheet::improves(old, t))) {
                                 return Ok(Page::Lyrics(text));
                             }
                         }

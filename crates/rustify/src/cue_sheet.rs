@@ -440,9 +440,27 @@ fn timing_quality(text: &Lyrics) -> (usize, usize, usize) {
     ((starts + ends) * 1000 / words.max(1), ends, starts)
 }
 
+pub(super) fn detailed_enough(text: &Lyrics) -> bool {
+    text.sync_type != "UNSYNCED" && timing_quality(text).0 >= 1800
+}
+
+fn size(text: &Lyrics) -> usize {
+    text.lines.iter().map(|l| l.words.chars().filter(|c| c.is_alphanumeric()).count()).sum()
+}
+
+// Avoid replacing the full song with a perfectly timed excerpt.
+pub(super) fn improves(original: &Lyrics, candidate: &Lyrics) -> bool {
+    if candidate.sync_type == "UNSYNCED" { return false; }
+    let old = size(original);
+    let new = size(candidate);
+    if new == 0 || (old > 0 && new * 4 < old * 3) { return false; }
+    original.sync_type == "UNSYNCED" || old == 0 ||
+        timing_quality(candidate) > timing_quality(original)
+}
+
 pub(super) fn best_timing(db: Option<Lyrics>, plus: Option<Lyrics>) -> Option<Lyrics> {
     match (db, plus) {
-        (Some(a), Some(b)) => Some(if timing_quality(&b) > timing_quality(&a) { b } else { a }),
+        (Some(a), Some(b)) => Some(if size(&a) * 4 < size(&b) * 3 || improves(&a, &b) { b } else { a }),
         (a, b) => a.or(b),
     }
 }
@@ -478,4 +496,26 @@ fn nested_syllables_keep_the_rest_within_a_word() {
     assert_eq!(line.syllables[1].start, "му".len());
     let fill = crate::verse::fill_at(line, 1500, 1000);
     assert_eq!((fill(0).0, fill(4).0), (1., 0.));
+}
+
+#[test]
+fn partial_timing_does_not_block_a_full_song_or_prefer_an_excerpt() {
+    let line = LyricLine {
+        words: "one two".into(),
+        syllables: vec![
+            Syllable { start: 0, start_ms: 0, end_ms: Some(200) },
+            Syllable { start: 4, start_ms: 300, end_ms: Some(500) },
+        ],
+        ..Default::default()
+    };
+    let full = Lyrics { lines: vec![line; 10], sync_type: "SYLLABLE_SYNCED".into(), ..Default::default() };
+    let mut partial = full.clone();
+    for row in &mut partial.lines[1..] { row.syllables.clear(); }
+    assert!(!detailed_enough(&partial));
+    assert!(detailed_enough(&full));
+    assert!(improves(&partial, &full));
+    let mut excerpt = full.clone();
+    excerpt.lines.truncate(2);
+    assert!(!improves(&partial, &excerpt));
+    assert_eq!(best_timing(Some(excerpt), Some(partial)).unwrap().lines.len(), 10);
 }

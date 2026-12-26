@@ -144,7 +144,7 @@ fn select(entries: Vec<Entry>, track: &Track, artist: &str) -> Option<Lyrics> {
             if seconds > 0. && row.duration > 0. && delta > 7.0 {
                 return None;
             }
-            let timed = seconds > 0. && row.duration > 0. && delta <= 3.0;
+            let timed = seconds > 0. && row.duration > 0. && delta <= 1.5;
             let same_album = album.is_some() && row.album_name.as_deref().map(norm) == album;
             let mut out = row
                 .synced_lyrics
@@ -159,14 +159,16 @@ fn select(entries: Vec<Entry>, track: &Track, artist: &str) -> Option<Lyrics> {
                 out.sync_type = "UNSYNCED".into();
                 for line in &mut out.lines {
                     line.start_ms = 0;
+                    line.end_ms = None;
+                    line.syllables.clear();
                 }
             }
             out.provider_display_name = Some("LRCLIB".into());
             Some((
                 (
                     out.sync_type == "LINE_SYNCED",
-                    same_album,
                     -(delta * 1000.0) as i64,
+                    same_album,
                 ),
                 out,
             ))
@@ -298,6 +300,18 @@ mod tests {
         assert_eq!(title_key("Ёж [ft. Б]"), "еж");
         assert_ne!(title_key("Тест (Remix)"), title_key("тест"));
     }
+    #[test]
+    fn different_cut_keeps_only_the_words() {
+        let mut e = entry();
+        e.duration += 2.;
+        e.synced_lyrics = Some("[00:01]<00:01>one <00:02>two<00:03>".into());
+        let l = select(vec![e], &track(), "artist").unwrap();
+        assert_eq!(l.sync_type, "UNSYNCED");
+        assert_eq!(l.lines[0].words, "one two");
+        assert!(l.lines[0].syllables.is_empty());
+        assert_eq!(l.lines[0].end_ms, None);
+    }
+
     #[test]
     fn avoid_bad_sync_for_different_lengths() {
         let mut e = entry();

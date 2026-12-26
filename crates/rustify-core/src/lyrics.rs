@@ -20,6 +20,13 @@ fn parse_syllables(
     until: Option<u64>,
 ) -> Option<Vec<Syllable>> {
     let parts = line.get("syllables")?.as_array()?;
+    // Some sources count UTF-16 code units. Use that interpretation only
+    // when the entire count matches and no surrogate pair is split.
+    let declared = parts.iter().try_fold(0u64, |sum, p| {
+        sum.checked_add(number(p.get("numChars")?)?)
+    })?;
+    let utf16 = declared > words.chars().count() as u64
+        && declared == words.encode_utf16().count() as u64;
     let mut cues = Vec::with_capacity(parts.len());
     let mut chars = words.chars();
     let mut last = from;
@@ -37,7 +44,15 @@ fn parse_syllables(
             .filter(|&t| t > start_ms);
         let count = usize::try_from(number(part.get("numChars")?)?).ok()?;
         let start = words.len() - chars.as_str().len();
-        chars.nth(count.checked_sub(1)?)?;
+        if utf16 {
+            if count == 0 { return None; }
+            let mut remaining = count;
+            while remaining > 0 {
+                remaining = remaining.checked_sub(chars.next()?.len_utf16())?;
+            }
+        } else {
+            chars.nth(count.checked_sub(1)?)?;
+        }
         cues.push(Syllable {
             start,
             start_ms,
@@ -147,6 +162,19 @@ mod tests {
         assert!(parse_syllables(&line, "тесто", 1000, None).is_none());
         line["syllables"][1]["startTimeMs"] = json!(999);
         assert!(parse_syllables(&line, "тест", 1000, None).is_none());
+    }
+
+    #[test]
+    fn utf16_counts_preserve_real_word_boundaries() {
+        let mut line = json!({"syllables":[
+            {"startTimeMs":100,"numChars":3},
+            {"startTimeMs":400,"numChars":2}
+        ]});
+        let cues = parse_syllables(&line, "🎵 да", 100, None).unwrap();
+        assert_eq!(cues[1].start, "🎵 ".len());
+        line["syllables"][0]["numChars"] = json!(1);
+        line["syllables"][1]["numChars"] = json!(4);
+        assert!(parse_syllables(&line, "🎵 да", 100, None).is_none());
     }
 
     #[test]

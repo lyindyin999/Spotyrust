@@ -97,6 +97,14 @@ pub fn fill_at(line: &LyricLine, now: u64, length: u64) -> impl Fn(usize) -> (f3
             cue.end_ms.filter(|&t| t > cue.start_ms).unwrap_or(limit).min(limit),
         )
     };
+    // The painter apportions time by glyph width. Exclude separators
+    // around a cue so the sweep reaches the final letter at its end.
+    let (start, stop) = if timed && n > 0 {
+        line.words.get(start..stop.min(line.words.len())).map_or((start, stop), |chunk| {
+            let first = start + chunk.len() - chunk.trim_start().len();
+            (first, first + chunk.trim().len())
+        })
+    } else { (start, stop) };
     let duration = until.saturating_sub(from);
     // Use playback time directly so pausing and seeking preserve the edge.
     let fraction = if duration == 0 {
@@ -337,4 +345,146 @@ fn unknown_duration_keeps_recorded_final_end() {
     let mut l = Lyrics::default();
     l.lines.push(LyricLine { start_ms: 400, end_ms: Some(1900), ..Default::default() });
     assert_eq!(interval(&l, 0, 0), 1500);
+}
+
+fn parse_lrc_timestamp(s:&str)->Option<u64>{
+    let (m,seconds)=s.split_once(':')?;
+    let (sec,frac)=seconds.split_once('.').map_or((seconds,""),|(a,b)|(a,b));
+    if m.is_empty()||sec.is_empty()||frac.len()>3||
+        !m.bytes().chain(sec.bytes()).chain(frac.bytes()).all(|b|b.is_ascii_digit()){return None;}
+    let m=m.parse::<u64>().ok()?;let sec=sec.parse::<u64>().ok()?;
+    if m>1440||sec>=60{return None;}
+    let ms=if frac.is_empty(){0}else{frac.parse::<u64>().ok()?*10u64.pow(3-frac.len()as u32)};
+    let t=m*60000+sec*1000+ms;
+    (t<=86_400_000).then_some(t)
+}
+// Enhanced LRC uses absolute <mm:ss.xx> markers. An empty segment
+// terminates the preceding cue, allowing an explicit rest within a line.
+fn enhanced(raw: &str, base: u64) -> (String, Vec<Syllable>) {
+    let mut words = String::new();
+    let mut cues: Vec<Syllable> = Vec::new();
+    let mut rest = raw;
+    let mut time = base;
+    let mut valid = true;
+    let mut marked = false;
+    loop {
+        let marker = rest.match_indices('<').find_map(|(i, _)| {
+            let (stamp, tail) = rest[i+1..].split_once('>')?;
+            Some((i, parse_lrc_timestamp(stamp)?, tail))
+        });
+        let segment = marker.map_or(rest, |(i, _, _)| &rest[..i]);
+        if !segment.trim().is_empty() {
+            if cues.last().is_some_and(|c| c.start_ms >= time) {
+                valid = false;
+            }
+            cues.push(Syllable {
+                start: words.len() + segment.len() - segment.trim_start().len(),
+                start_ms: time,
+                end_ms: marker.map(|(_, t, _)| t).filter(|&t| t > time),
+            });
+        }
+        words.push_str(segment);
+        let Some((_, t, tail)) = marker else { break };
+        if t < time || (t == time && !segment.trim().is_empty()) {
+            valid = false;
+        }
+        marked = true;
+        time = t;
+        rest = tail;
+    }
+    if !valid || !marked { cues.clear(); }
+    (words, cues)
+}
+
+pub fn parse_local_lyrics(timed:bool,bytes:&[u8])->Option<Lyrics>{
+    if bytes.len()>128*1024{return None;}
+    let text=std::str::from_utf8(bytes).ok()?.trim_start_matches('\u{feff}');
+    // Positive LRC offsets advance the display. Parse once even for a
+    // metadata tag placed after the lyrics.
+    let offset = if timed {
+        text.lines().take(2048).find_map(|raw| {
+            let (key, value) = raw.trim().strip_prefix('[')?.strip_suffix(']')?.split_once(':')?;
+            if !key.eq_ignore_ascii_case("offset") { return None; }
+            value.trim().parse::<i64>().ok().filter(|v| v.unsigned_abs() <= 86_400_000)
+        }).unwrap_or(0)
+    } else { 0 };
+    let mut lines=Vec::new();let mut plain=Vec::new();
+    for raw in text.lines().take(2048){
+        let mut rest=raw.trim();
+        if rest.is_empty(){continue;}
+        let mut stamps=Vec::new();
+        if timed {
+            for _ in 0..16 {
+                let Some(after)=rest.strip_prefix('[')else{break;};
+                let Some((tag,next))=after.split_once(']')else{break;};
+                if let Some(ms)=parse_lrc_timestamp(tag){stamps.push(ms);rest=next.trim_start();}
+                else{break;}
+            }
+        }
+        let words=rest.chars().take(if timed { 8192 } else { 512 }).collect::<String>();
+        if !stamps.is_empty(){
+            let base = stamps[0];
+            let (mut words, mut template) = enhanced(&words, base);
+            if let Some((cut, _)) = words.char_indices().nth(512) {
+                words.truncate(cut);
+                template.retain(|cue| cue.start < cut);
+            }
+            for ms in stamps{
+                if lines.len()>=2048{break;}
+                let shift = |t: u64| (ms + t.saturating_sub(base)).saturating_add_signed(-offset);
+                let mut syllables = template.clone();
+                for cue in &mut syllables {
+                    cue.start_ms = shift(cue.start_ms);
+                    cue.end_ms = cue.end_ms.map(shift).filter(|&t| t > cue.start_ms);
+                }
+                lines.push(LyricLine {
+                    start_ms: shift(base),
+                    end_ms: syllables.last().and_then(|c| c.end_ms),
+                    words: words.clone(),
+                    syllables,
+                });
+            }
+        }else if !timed||!raw.trim_start().starts_with('['){
+            if !words.is_empty(){plain.push(LyricLine{words:words.chars().take(512).collect(),..Default::default()});}
+        }
+    }
+    let sync_type=if timed&&!lines.is_empty(){lines.sort_by_key(|l|l.start_ms);"LINE_SYNCED"}
+        else{lines=plain;"UNSYNCED"};
+    if lines.is_empty(){return None;}
+    Some(Lyrics{sync_type:sync_type.into(),lines,..Default::default()})
+}
+
+
+#[test]
+fn enhanced_markers_keep_utf8_offsets_repeats_and_rests() {
+    let raw = "[00:02][00:12]<00:02.1>раз<00:02.5> <00:03>два<00:03.8>\n[offset:+100]";
+    let l = parse_local_lyrics(true, raw.as_bytes()).unwrap();
+    for (line, start) in l.lines.iter().zip([1900, 11900]) {
+        assert_eq!(line.words, "раз два");
+        assert_eq!(line.start_ms, start);
+        assert_eq!(line.syllables[1].start, "раз ".len());
+        assert_eq!(line.end_ms, Some(start + 1800));
+        let gap = fill_at(line, start + 700, 1800);
+        assert_eq!(gap(0).0, 1.);
+        assert_eq!(gap(7).0, 0.);
+        assert_eq!(fill_at(line, start + 1400, 1800)(7).0, 0.5);
+    }
+    assert_eq!(l.lines.len(), 2);
+}
+
+#[test]
+fn invalid_word_order_keeps_plain_line_and_file_offset() {
+    let l = parse_local_lyrics(true, b"[offset:-250]\n[00:02]<00:03>one <00:02.8>two").unwrap();
+    assert_eq!(l.lines[0].start_ms, 2250);
+    assert_eq!(l.lines[0].words, "one two");
+    assert!(l.lines[0].syllables.is_empty());
+}
+
+#[test]
+fn separators_do_not_consume_sweep_time() {
+    let l = parse_local_lyrics(true, b"[00:01]a   <00:02>b<00:03>").unwrap();
+    let fill = fill_at(&l.lines[0], 1500, 2000);
+    assert_eq!(fill(0).0, 0.5);
+    assert_eq!(fill(1).0, 0.);
+    assert_eq!(fill(4).0, 0.);
 }

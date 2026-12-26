@@ -364,48 +364,7 @@ pub struct LyricsPanel {
     pub can_load:bool,
     pub page:Option<Arc<Page>>,
 }
-fn parse_lrc_timestamp(s:&str)->Option<u64>{
-    let (m,seconds)=s.split_once(':')?;
-    let (sec,frac)=seconds.split_once('.').map_or((seconds,""),|(a,b)|(a,b));
-    if m.is_empty()||sec.is_empty()||frac.len()>3||
-        !m.bytes().chain(sec.bytes()).chain(frac.bytes()).all(|b|b.is_ascii_digit()){return None;}
-    let m=m.parse::<u64>().ok()?;let sec=sec.parse::<u64>().ok()?;
-    if m>1440||sec>=60{return None;}
-    let ms=if frac.is_empty(){0}else{frac.parse::<u64>().ok()?*10u64.pow(3-frac.len()as u32)};
-    let t=m*60000+sec*1000+ms;
-    (t<=86_400_000).then_some(t)
-}
-pub(super) fn parse_local_lyrics(timed:bool,bytes:&[u8])->Option<lyrics::Lyrics>{
-    if bytes.len()>128*1024{return None;}
-    let text=std::str::from_utf8(bytes).ok()?.trim_start_matches('\u{feff}');
-    let mut lines=Vec::new();let mut plain=Vec::new();
-    for raw in text.lines().take(2048){
-        let mut rest=raw.trim();
-        if rest.is_empty(){continue;}
-        let mut stamps=Vec::new();
-        if timed {
-            for _ in 0..16 {
-                let Some(after)=rest.strip_prefix('[')else{break;};
-                let Some((tag,next))=after.split_once(']')else{break;};
-                if let Some(ms)=parse_lrc_timestamp(tag){stamps.push(ms);rest=next.trim_start();}
-                else{break;}
-            }
-        }
-        let words=rest.chars().take(512).collect::<String>();
-        if !stamps.is_empty(){
-            for ms in stamps{
-                if lines.len()>=2048{break;}
-                lines.push(lyrics::LyricLine{start_ms:ms,words:words.clone(),..Default::default()});
-            }
-        }else if !timed||!raw.trim_start().starts_with('['){
-            if !words.is_empty(){plain.push(lyrics::LyricLine{words,..Default::default()});}
-        }
-    }
-    let sync_type=if timed&&!lines.is_empty(){lines.sort_by_key(|l|l.start_ms);"LINE_SYNCED"}
-        else{lines=plain;"UNSYNCED"};
-    if lines.is_empty(){return None;}
-    Some(lyrics::Lyrics{sync_type:sync_type.into(),lines,..Default::default()})
-}
+pub(super) use spotyrust_lyrics::parse_local_lyrics;
 
 /// One bounded sidecar worker at a time. Immediately clear displayed lyrics
 /// on a track change; an old worker result is discarded.
