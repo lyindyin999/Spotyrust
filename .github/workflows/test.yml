@@ -80,7 +80,7 @@ jobs:
           dir=target/aarch64-apple-darwin/release
           for bin in Rustify rustify-cli; do
             file "$dir/$bin"
-            lipo -verify_arch arm64 "$dir/$bin"
+            lipo "$dir/$bin" -verify_arch arm64
           done
           ARCH=arm64 APP_ONLY=0 bash scripts/package-macos.sh "$dir/Rustify" "$dir/rustify-cli"
           codesign --verify --deep --strict dist/macos/spotyrust.app

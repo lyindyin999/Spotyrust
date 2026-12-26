@@ -16,11 +16,6 @@ impl Desk {
     }
 
     pub(super) fn vocal_time(&mut self, l: &lyrics::Lyrics, now: u64) -> u64 {
-        // The meter measures the mix before device buffering. Applying it
-        // to an audible position would combine two different points in time.
-        if self.audio.presentation.is_some() {
-            return now;
-        }
         let Some(i) = playback::active_line(l, now) else {
             return now;
         };
@@ -48,6 +43,16 @@ impl Desk {
             }
             (cue.start_ms, limit)
         };
+        if let Some(device) = &self.audio.presentation {
+            if self.audio.audio_loading || now >= limit || limit.saturating_sub(start) < 280 {
+                return now;
+            }
+            // Remove the user's display offset only for the audio lookup.
+            // Cue boundaries remain on the adjusted lyric timeline.
+            let heard = now.saturating_add_signed(-(self.extra.offset as i64));
+            let delay = device.rest_delay_ms(heard, now.saturating_sub(start), limit - now);
+            return now.saturating_sub(delay);
+        }
         let key = (self.audio.playback_generation, line.start_ms, start);
         let clock = &mut self.v.vocal_clock;
         if !self.audio.is_playing() || self.audio.audio_loading {

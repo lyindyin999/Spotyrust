@@ -454,6 +454,7 @@ impl Output {
                     let fill = fill.clone();
                     let clock = clock.clone();
                     let channels = (config.channels as usize).max(1);
+                    let mut detector = crate::presentation::activity::Detector::default();
                     #[cfg(target_os = "windows")]
                     let mut boost = mmcss::Boost::new();
                     device.build_output_stream(
@@ -469,7 +470,9 @@ impl Output {
                                 let epoch = clock.epoch();
                                 let first = cursor();
                                 fill(output);
-                                clock.record(epoch, at, first, cursor(), output.len() / channels);
+                                let end = cursor();
+                                clock.record(epoch, at, first, end, output.len() / channels);
+                                detector.observe(&clock, epoch, first, end, channels, output);
                             } else {
                                 output.fill(0.);
                             }

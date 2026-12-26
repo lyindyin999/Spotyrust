@@ -4,7 +4,10 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}};
 use std::time::{Duration, Instant};
 
-const CAPACITY: usize = 128;
+pub(crate) mod activity;
+
+// Retain enough scheduled blocks for high latency routes with small buffers.
+const CAPACITY: usize = 2048;
 
 #[derive(Clone, Copy)]
 struct Block {
@@ -16,6 +19,7 @@ struct Block {
 struct Timeline {
     rate: u64,
     epoch: AtomicU64,
+    activity: activity::History,
     blocks: Mutex<VecDeque<Block>>,
 }
 
@@ -27,6 +31,7 @@ impl PresentationClock {
         Self(Arc::new(Timeline {
             rate: rate.max(1) as u64,
             epoch: AtomicU64::new(0),
+            activity: activity::History::new(),
             blocks: Mutex::new(VecDeque::with_capacity(CAPACITY)),
         }))
     }
@@ -73,6 +78,10 @@ impl PresentationClock {
         blocks.push_back(Block { at, first, end });
     }
 
+    pub fn rest_delay_ms(&self, heard: u64, elapsed: u64, left: u64) -> u64 {
+        self.0.activity.delay(heard, elapsed, left)
+    }
+
     pub fn position_ms(&self, now: Instant) -> Option<u64> {
         let blocks = self.0.blocks.lock().ok()?;
         let i = blocks.partition_point(|b| b.at <= now);
@@ -106,6 +115,16 @@ mod tests {
             assert!(c.position_ms(at(n)) <= c.position_ms(at(n + 1)));
         }
         assert_eq!(c.position_ms(at(205)), Some(205));
+    }
+
+    #[test]
+    fn delayed_device_keeps_the_audible_block_with_small_callbacks() {
+        let c = PresentationClock::new(48000);
+        let t = Instant::now();
+        for n in 0..500 {
+            c.record(0, t + Duration::from_millis(n + 350), n * 48, n * 48 + 48, 48);
+        }
+        assert_eq!(c.position_ms(t + Duration::from_millis(500)), Some(150));
     }
 
     #[test]
