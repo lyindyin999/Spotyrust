@@ -662,7 +662,7 @@ impl Desk {
             if !ui.clip.intersects(&b) {
                 continue;
             }
-            self.v.right_targets.push((b, Menu::track(t.clone(), None)));
+            self.v.menu_target(ui.ctx, b, || Menu::track(t.clone(), None));
             let (r, _) = hit(ui, ("episode", &e.uri), b, &e.name);
             let on = self.current(&e.uri);
             let h = ui.ctx.animate_bool(r.id.with("inside"), r.hovered || self.over(ui, b), Tuning::SNAP);
@@ -1265,7 +1265,7 @@ impl Desk {
     /// What every card does: opens, plays, shows its menu. `draw` paints it and returns whether
     /// its play button was pressed. `art` is where the cover starts when the page opens.
     fn card(&mut self, ui: &mut Ui, key: impl Hash, b: Rect, c: &Card, menu: Menu, art: (Rect, bool), draw: impl FnOnce(&mut Self, &mut Ui, &Response, f32) -> bool) {
-        self.v.right_targets.push((b, menu.clone()));
+        self.v.menu_target(ui.ctx, b, || menu.clone());
         let (r, _) = hit(ui, key, b, item_title(&c.uri, &c.title));
         let inside = r.held || r.hovered || self.over(ui, b);
         let h = ui.ctx.animate_bool(r.id.with("inside"), inside, Tuning::SNAP).clamp(0., 1.);
@@ -1400,7 +1400,7 @@ impl Desk {
         let mut targets = Vec::new();
         let hit = artist_links(ui, id, a, &t.artists, &t.artist_names, size, Weight::Regular, MUTED, &mut targets);
         for (r, artist) in targets {
-            self.v.right_targets.push((r, Menu::artist(artist)));
+            self.v.menu_target(ui.ctx, r, || Menu::artist(artist));
         }
         match hit {
             Some(h) if h.secondary => {

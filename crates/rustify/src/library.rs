@@ -4,19 +4,8 @@ use menus::Menu;
 use rust_glass::widgets::scroll::{scroll_offset, scroll_to, set_scroll_offset};
 use std::rc::Rc;
 
-/// One entry per view. A weak owner invalidates the indices on page replacement
-/// without keeping evicted tracks alive, even for equal-length rescans.
-pub(super) fn cached_order<K: Clone + Eq + 'static>(
-    ctx: &mut Context, id: Id, page: Option<&Arc<Page>>, key: K, build: impl FnOnce() -> Vec<usize>,
-) -> Rc<[usize]> {
-    let Some(page) = page else { return build().into() };
-    if let Some((owner, previous, rows)) = ctx.try_get::<(std::sync::Weak<Page>, K, Rc<[usize]>)>(id) {
-        if previous == key && owner.as_ptr() == Arc::as_ptr(page) { return rows; }
-    }
-    let rows: Rc<[usize]> = build().into();
-    ctx.set(id, (Arc::downgrade(page), key, rows.clone()));
-    rows
-}
+mod order;
+pub(super) use order::cached_order;
 
 /// Library filters. At most four choices; none selected means everything.
 pub const KINDS: [&str; 6] = ["Playlists", "Albums", "Artists", "Podcasts", "Audiobooks", "Folders"];
@@ -475,7 +464,7 @@ impl Desk {
     fn item(&mut self, ui: &mut Ui, c: Rect, i: &LibraryItem, n: usize, shape: Shape, cols: usize) -> Option<isize> {
         let id = ui.make_id(("item", &i.uri));
         let display = item_title(&i.uri, &i.name);
-        self.v.right_targets.push((c, Menu::library_item(i)));
+        self.v.menu_target(ui.ctx, c, || Menu::library_item(i));
         let r = ui.interact(id, c, Sense::Click);
         if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, c) {
             node.label(display);
@@ -640,7 +629,7 @@ impl Desk {
             }
             let title = item_title(&i.uri, &i.name);
             let (r, h) = hit(ui, ("tile", &i.uri), b, title);
-            self.v.right_targets.push((b, Menu::library_item(i)));
+            self.v.menu_target(ui.ctx, b, || Menu::library_item(i));
             folder_art(ui, sub(b, 0., 0., z, z));
             text(ui, sub(b, 1., z + 7., z - 2., 21.), title, 14.5, Weight::Semibold, WHITE.lerp(ACCENT, h));
             text(ui, sub(b, 1., z + 27., z - 2., 19.), &item_line(i), 13., Weight::Regular, MUTED);
@@ -719,8 +708,8 @@ impl Desk {
             let b = sub(area, 0., h * i as f32, w, h - 2.);
             let mid = |x: f32, w: f32| sub(b, x, 0., w, b.height());
             let id = ui.make_id(("row", list.limit, i, &t.uri));
-            let source = list.own.and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
-            self.v.right_targets.push((b, Menu::track(t.clone(), source.clone())));
+            let source = || list.own.and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
+            self.v.menu_target(ui.ctx, b, || Menu::track(t.clone(), source()));
             let name = if t.title.is_empty() {
                 tr("Untitled")
             } else {
@@ -786,7 +775,7 @@ impl Desk {
             let dots = icon(ui, id.with("dots"), sub(b, w - 38., y - 17., 34., 34.), Icon::Ellipsis, tr("Song options"), false);
             ui.opacity = old;
             if dots || r.secondary_clicked && !on_artist {
-                self.popup(ui.ctx, Menu::track(t.clone(), source))
+                self.popup(ui.ctx, Menu::track(t.clone(), source()))
             } else if r.clicked() {
                 if self.track_blocked(t) {
                     ui.ctx.toast(Some(Icon::Warning), tr("This artist is blocked."))
@@ -1475,21 +1464,6 @@ fn group(ui: &mut Ui, s: &str) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn order_cache_tracks_query_and_page_identity() {
-        let mut ctx = Context::new();
-        let id = Id::new("order-test");
-        let page = Arc::new(Page::Files(Vec::new()));
-        let rows = cached_order(&mut ctx, id, Some(&page), 1, || vec![2, 0]);
-        for _ in 0..120 {
-            let hit = cached_order(&mut ctx, id, Some(&page), 1, || panic!("rebuilt unchanged order"));
-            assert!(Rc::ptr_eq(&rows, &hit));
-        }
-        assert_eq!(&*cached_order(&mut ctx, id, Some(&page), 2, || vec![1]), &[1]);
-        let replacement = Arc::new(Page::Files(Vec::new()));
-        assert_eq!(&*cached_order(&mut ctx, id, Some(&replacement), 2, || vec![0]), &[0]);
-        assert_eq!(Arc::strong_count(&replacement), 1);
-    }
     #[test]
     fn library_lines_say_each_thing_once_and_hide_generated_names() {
         let line = |kind, subtitle: &str| item_line(&LibraryItem { kind, subtitle: subtitle.into(), ..Default::default() });

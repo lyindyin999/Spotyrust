@@ -1742,3 +1742,28 @@ fn buttons(ui: &mut Ui, a: Rect, ok: &str, close: &mut bool) -> bool {
     }
     pill(ui, "confirm", b, ok, None, true)
 }
+
+impl crate::model::View {
+    // The menu only consults this list on a secondary click. Keep the original
+    // stacking order for overlapping targets and the floating player.
+    pub(super) fn menu_target(&mut self, ctx: &Context, rect: Rect, make: impl FnOnce() -> Menu) {
+        if ctx.input.secondary_clicked && rect.contains(ctx.input.pointer.unwrap_or(self.menu_pos)) {
+            self.right_targets.push((rect, make()));
+        }
+    }
+}
+
+#[test]
+fn menu_targets_are_lazy_and_preserve_overlap_order() {
+    let mut ctx = Context::new();
+    let mut view = crate::model::View::default();
+    let row = rect(0., 0., 150., 44.);
+    ctx.input.pointer = Some(vec2(12., 12.));
+    view.menu_target(&ctx, row, || panic!("idle frame cloned a menu"));
+    ctx.input.secondary_clicked = true;
+    view.menu_target(&ctx, row.translate(vec2(0., 50.)), || panic!("miss cloned a menu"));
+    view.menu_target(&ctx, row, || Menu::Create);
+    view.menu_target(&ctx, row, || Menu::Clear);
+    assert_eq!(view.right_targets.len(), 2);
+    assert!(matches!(view.right_targets.last(), Some((_, Menu::Clear))));
+}

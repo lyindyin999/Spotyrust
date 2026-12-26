@@ -614,7 +614,7 @@ impl Desk {
         let low = sub(a, 0., 76., w, 24.);
         if let Some(t) = &song {
             let about = sub(a, 0., 0., w, 100.);
-            self.v.right_targets.push((about, Menu::track(t.clone(), None)));
+            self.v.menu_target(ui.ctx, about, || Menu::track(t.clone(), None));
             let low = if t.explicit {
                 explicit_badge(ui, sub(low, 0., 0., 17., low.height()));
                 sub(low, 24., 0., (low.width() - 24.).max(0.), low.height())

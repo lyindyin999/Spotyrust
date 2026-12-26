@@ -435,7 +435,7 @@ impl Desk {
             }
             return;
         }
-        self.v.right_targets.push((a, Menu::track(t.clone(), None)));
+        self.v.menu_target(ui.ctx, a, || Menu::track(t.clone(), None));
         let (r, h) = hit(ui, "title", top, name(&t));
         text(ui, top, name(&t), size, Weight::Semibold, WHITE.lerp(ACCENT, h));
         if r.clicked() {
@@ -832,9 +832,7 @@ impl Desk {
         for (entry, r) in entries.iter().zip(responses.iter()) {
             let t = &entry.item.track;
             if r.rect.intersects(&ui.clip) {
-                self.v
-                    .right_targets
-                    .push((r.rect, Menu::track(t.clone(), None)));
+                self.v.menu_target(ui.ctx, r.rect, || Menu::track(t.clone(), None));
             }
             if r.clicked() {
                 if self.remote_target().is_some() {
