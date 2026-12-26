@@ -81,9 +81,7 @@ impl Desk {
         let sweep_time = if old { now } else { self.vocal_time(l, now) };
         let width = a.width().min(1380.);
         let immersive: bool = ui.ctx.get(Id::new("stage-idle"));
-        let size = if immersive {
-            (width * 0.062).clamp(34., 80.).min(a.height() * 0.24)
-        } else if big {
+        let size = if big {
             (width * 0.045).clamp(29., 64.)
         } else {
             20.

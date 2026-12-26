@@ -606,10 +606,9 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->bool{
     let lines=&l.lines[..l.lines.len().min(2048)];
     let page_id=Arc::as_ptr(page.unwrap()) as usize;
     ui.in_rect(("mini-lyrics",snapshot.track_key.as_str(),page_id),b,|ui|{
-        let idle: bool = ui.ctx.get(Id::new("stage-idle"));
-        let size = if idle { 22. } else { 17. };
+        let size = 17.;
         let style=TextStyle::new(size).weight(Weight::Bold).wrap((b.width()-12.).max(8.));
-        let id=ui.make_id(("lyrics-metrics",b.width().to_bits(),lines.len(),idle));
+        let id=ui.make_id(("lyrics-metrics",b.width().to_bits(),lines.len()));
         let heights:Rc<Vec<f32>>=ui.ctx.try_get(id).unwrap_or_else(||{
             let v:Rc<Vec<f32>>=Rc::new(lines.iter().map(|line|
                 ui.layout_text(&line.words,&style).size.y.max(size)+12.).collect());
@@ -710,8 +709,8 @@ pub fn draw(
             let tx = if tall { 14. } else { x+side+12. };
             let ty = if tall { y+side+8. } else { y+4. };
             let width = (a.width()-tx-12.).max(1.);
-            text(ui,sub(a,tx,ty,width,30.),&snapshot.title,if tall { 23. } else { 19. },Weight::Bold,WHITE);
-            text(ui,sub(a,tx,ty+30.,width,22.),&snapshot.artist,15.,Weight::Medium,Color::white(0.8));
+            text(ui,sub(a,tx,ty,width,30.),&snapshot.title,if tall { 25. } else { 21. },Weight::Bold,WHITE);
+            text(ui,sub(a,tx,ty+30.,width,22.),&snapshot.artist,17.,Weight::Medium,Color::white(0.8));
             if lyrics {
                 mini_lyrics_panel(ui,sub(a,10.,86.,a.width()-20.,a.height()-96.),snapshot);
             }

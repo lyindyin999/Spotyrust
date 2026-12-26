@@ -508,8 +508,8 @@ impl Desk {
             let gap = (w * 0.05).clamp(20., 80.);
             let column = if timed && wide { (w * 0.36).min(510.) }
                 else if wide { (w * 0.48).min(720.) } else { w };
-            let title_size = (w * 0.035).clamp(30., 54.).min(h * 0.14);
-            let by_size = (title_size * 0.59).clamp(17., 30.);
+            let title_size = (w * 0.040).clamp(34., 60.).min(h * 0.14);
+            let by_size = (title_size * 0.62).clamp(20., 36.);
             let name = item_title(&song.uri, &song.title);
             let text_width = if !timed && wide { w - column - gap } else { column };
             let title = clamp(ui, name, title_size, Weight::Bold, text_width, if wide { 2 } else { 1 });
@@ -533,7 +533,7 @@ impl Desk {
                 let panel = if wide { sub(a, column+gap, 0., w-column-gap, h) }
                     else { sub(a, 0., meta+14., w, (h-meta-14.).max(1.)) };
                 if panel.height() > 84. {
-                    self.verse(ui, panel, &song, self.audio.position_ms, true, false);
+                    self.verse(ui, panel, &song, self.audio.position_ms, w >= 760., false);
                 }
             }
         });
