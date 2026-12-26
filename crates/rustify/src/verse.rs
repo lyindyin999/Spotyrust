@@ -71,9 +71,9 @@ impl Desk {
             center(ui, a, tr("Instrumental"), 22., Weight::Bold, MUTED);
             return;
         }
-        let now = pos.saturating_add_signed(self.extra.offset as i64);
+        let now = self.lyric_time(pos, old);
         let active = active_line(l, now);
-        let sweep_time = if old {now} else {self.vocal_time(l, now)};
+        let sweep_time = if old { now } else { self.vocal_time(l, now) };
         let width = a.width().min(1380.);
         let size = if big {
             (width * 0.045).clamp(29., 64.)

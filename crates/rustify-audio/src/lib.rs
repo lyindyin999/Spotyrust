@@ -5,6 +5,7 @@ pub mod flac;
 pub mod local;
 pub mod ogg;
 pub mod playback;
+pub mod presentation;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod spectrum;

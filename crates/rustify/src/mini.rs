@@ -263,7 +263,7 @@ pub struct Snapshot {
     pub lyrics: LyricsPanel,
     pub sweep: bool,
     pub animate_dots: bool,
-    pub lyric_offset: i64,
+    pub lyric_time: u64,
     pub sweep_time: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -636,7 +636,7 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->bool{
     };
     let src=rect(a.right()-160.,a.top()+5.,150.,21.);
     center(ui,src,source,10.,Weight::Medium,MUTED);
-    let now = snapshot.position_ms.saturating_add_signed(snapshot.lyric_offset);
+    let now = snapshot.lyric_time;
     let active=crate::playback::active_line(l,now);
     let synced=l.sync_type!="UNSYNCED";
     let lines=&l.lines[..l.lines.len().min(2048)];
@@ -908,7 +908,7 @@ impl Desk {
                     panel
                 }
             }else{self.v.mini_lyrics.clear();LyricsPanel{open:true,..Default::default()}};
-        let now=self.audio.position_ms.saturating_add_signed(self.extra.offset as i64);
+        let now=self.lyric_time(self.audio.position_ms, false);
         let sweep_time=match lyric_panel.page.as_deref(){
             Some(Page::Lyrics(l))=>self.vocal_time(l, now),
             _=>now,
@@ -921,7 +921,7 @@ impl Desk {
             can_toggle:caps.toggle,can_previous:caps.previous,can_next:caps.next,
             can_seek:caps.seek,can_volume:caps.volume,position_ms:self.audio.position_ms,
             duration_ms:self.audio.duration_ms,volume,ab_available:self.ab_available(),ab:self.audio.ab_repeat,
-            lyrics:lyric_panel, sweep_time, animate_dots: !self.extra.reduce, sweep: !self.extra.no_sweep && !self.extra.reduce, lyric_offset:self.extra.offset as i64,
+            lyrics:lyric_panel, sweep_time, animate_dots: !self.extra.reduce, sweep: !self.extra.no_sweep && !self.extra.reduce, lyric_time:now,
         };
         self.backdrop(ctx, glow);
         draw(ctx,glow,&snap,|ui,a| {
@@ -1182,7 +1182,7 @@ mod tests {
                 title:"Night Drive — Extended Mix".into(),artist:"Synthetic local fixture".into(),
                 playing:true,loading:false,has_track:true,can_toggle:true,can_previous:true,can_next:true,
                 can_seek:true,can_volume:true,position_ms:42000,duration_ms:225000,volume:0.65,
-                ab_available:true,ab:AbRepeat::Off,lyrics:LyricsPanel::default(), animate_dots:true, sweep:true, lyric_offset:0, sweep_time:1000,
+                ab_available:true,ab:AbRepeat::Off,lyrics:LyricsPanel::default(), animate_dots:true, sweep:true, lyric_time:1000, sweep_time:1000,
             }};
             host.step(&mut app,0.05,&[E::Focus(true)]);
             for _ in 0..8 {host.step(&mut app,0.05,&[])}
@@ -1341,7 +1341,7 @@ mod tests {
                 playing:true,loading:false,has_track:true,can_toggle:true,can_previous:true,can_next:true,
                 can_seek:true,can_volume:true,position_ms:1000,duration_ms:24000,volume:0.68,
                 ab_available:false,ab:rustify_player::AbRepeat::Off,
-                animate_dots:true, sweep:true, lyric_offset:0, sweep_time:1000, lyrics:LyricsPanel{page:Some(page),local:true,..Default::default()},
+                animate_dots:true, sweep:true, lyric_time:1000, sweep_time:1000, lyrics:LyricsPanel{page:Some(page),local:true,..Default::default()},
             }};
             host.step(&mut app,0.05,&[E::Focus(true)]);
             for _ in 0..5{host.step(&mut app,0.05,&[]);}

@@ -113,6 +113,7 @@ pub struct PlayerState {
     pub playing: bool,
     pub paused: bool,
     pub position_ms: u64,
+    pub presentation: Option<rustify_audio::presentation::PresentationClock>,
     /// Changes on every track start, even for two occurrences of the same URI.
     pub playback_generation: u64,
     pub ab_repeat: AbRepeat,
@@ -148,6 +149,7 @@ impl Default for PlayerState {
             playing: false,
             paused: false,
             position_ms: 0,
+            presentation: None,
             playback_generation: 0,
             ab_repeat: AbRepeat::Off,
             ab_repeat_available: false,
@@ -1561,12 +1563,14 @@ impl Engine {
             let _ = player.seek_ms(target);
             self.state.position_ms = target;
         }
+        self.state.presentation = player.presentation_clock();
         self.publish();
         self.player = Some(player);
         self.run_active(duration_ms);
     }
 
     fn begin_track(&mut self, track: Track) -> Track {
+        self.state.presentation = None;
         self.state.playback_generation = self.state.playback_generation.wrapping_add(1);
         self.state.ab_repeat_available = false;
         self.state.ab_repeat.clear();
@@ -1908,6 +1912,7 @@ impl Engine {
                 self.state.duration_ms = self.state.now_playing.as_ref().map_or(0, |t| t.duration_ms);
                 self.state.ab_repeat_available = false;
                 self.state.ab_repeat.clear();
+                self.state.presentation = None;
                 self.state.playback_generation = self.state.playback_generation.wrapping_add(1);
                 self.pending_seek = (position_ms > 0).then_some(position_ms);
                 self.sync_queue_state();

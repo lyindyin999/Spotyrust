@@ -1,7 +1,7 @@
 use crate::eq::{EqRuntime, EqShared, EQ_BANDS};
 #[cfg(target_os = "linux")]
 use crate::pulse;
-use crate::StreamDecoder;
+use crate::{StreamDecoder, presentation::PresentationClock};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 #[cfg(target_os = "linux")]
 use std::collections::HashSet;
@@ -361,6 +361,7 @@ enum Stream {
     #[cfg(target_os = "linux")]
     Server(pulse::Stream),
     Device {
+        clock: PresentationClock,
         _stream: cpal::Stream,
         _device: cpal::Device,
     },
@@ -418,6 +419,7 @@ impl Output {
         rate: u32,
         title: &str,
         lost: Arc<AtomicBool>,
+        cursor: impl Fn() -> u64 + Send + 'static,
         #[allow(unused_mut)]
         mut fill: impl FnMut(&mut [f32]) + Send + 'static,
     ) -> Result<Stream, String> {
@@ -446,18 +448,28 @@ impl Output {
                 pulse::play(&server, sink.as_deref(), rate, title, fill).map(Stream::Server)
             }
             Self::Device(device, config) => {
-                let fill = Arc::new(Mutex::new(fill));
+                let clock = PresentationClock::new(rate);
+                let fill = Arc::new(Mutex::new((fill, cursor)));
                 let build = |config: cpal::StreamConfig| {
                     let fill = fill.clone();
+                    let clock = clock.clone();
+                    let channels = (config.channels as usize).max(1);
                     #[cfg(target_os = "windows")]
                     let mut boost = mmcss::Boost::new();
                     device.build_output_stream(
                         config,
-                        move |output: &mut [f32], _| {
+                        move |output: &mut [f32], info| {
                             #[cfg(target_os = "windows")]
                             boost.ensure();
-                            if let Ok(mut fill) = fill.lock() {
+                            if let Ok(mut pair) = fill.lock() {
+                                let (fill, cursor) = &mut *pair;
+                                let stamp = info.timestamp();
+                                let latency = stamp.playback.saturating_duration_since(stamp.callback);
+                                let at = Instant::now() + latency.min(Duration::from_secs(2));
+                                let epoch = clock.epoch();
+                                let first = cursor();
                                 fill(output);
+                                clock.record(epoch, at, first, cursor(), output.len() / channels);
                             } else {
                                 output.fill(0.);
                             }
@@ -482,6 +494,7 @@ impl Output {
                 };
                 stream.play().map_err(|e| format!("play stream: {e}"))?;
                 Ok(Stream::Device {
+                    clock,
                     _stream: stream,
                     _device: device,
                 })
@@ -610,7 +623,8 @@ impl Player {
         let mut level = initial_volume.clamp(0., 1.5);
         let mut splice = Splice::new(out_channels as usize, out_rate);
         let mut next = 0;
-        let stream = output.play(out_rate, title, lost.clone(), move |output: &mut [f32]| {
+        let counter = position.clone();
+        let stream = output.play(out_rate, title, lost.clone(), move || counter.load(Ordering::Relaxed), move |output: &mut [f32]| {
             fx.begin_buffer();
             let frames = output.len() / out_channels as usize;
             let out_ch = out_channels as usize;
@@ -750,7 +764,8 @@ impl Player {
         let mut splice = Splice::new(out_ch, out_rate);
         let mut generation = 0;
         let lost = Arc::new(AtomicBool::new(false));
-        let stream = output.play(out_rate, title, lost.clone(), move |output: &mut [f32]| {
+        let counter = shared.clone();
+        let stream = output.play(out_rate, title, lost.clone(), move || counter.position_out.load(Ordering::Relaxed), move |output: &mut [f32]| {
             fx.begin_buffer();
             let frames = output.len() / out_ch;
             let playing_now = sh.playing.load(Ordering::Relaxed);
@@ -853,6 +868,18 @@ impl Player {
         match &self.inner {
             PlayerInner::Full(f) => f.eq.set(enabled, gains),
             PlayerInner::Stream(s) => s.shared.eq.set(enabled, gains),
+        }
+    }
+
+    pub fn presentation_clock(&self) -> Option<PresentationClock> {
+        let stream = match &self.inner {
+            PlayerInner::Full(f) => &f.stream,
+            PlayerInner::Stream(s) => &s.stream,
+        };
+        match stream {
+            Stream::Device { clock, .. } => Some(clock.clone()),
+            #[cfg(any(test, feature = "lab", target_os = "linux"))]
+            _ => None,
         }
     }
 
@@ -961,6 +988,7 @@ impl Player {
                 let total_out = f.src_frames * f.out_rate as u64 / f.src_rate as u64;
                 let frame = (ms * f.out_rate as u64 / 1000).min(total_out);
                 f.position.store(frame, Ordering::Relaxed);
+                if let Some(clock) = self.presentation_clock() { clock.reset(); }
                 f.finished.store(false, Ordering::Relaxed);
                 Ok(())
             }
@@ -979,6 +1007,7 @@ impl Player {
                     .map_err(|_| "audio queue unavailable")?;
                 q.samples.clear();
                 s.shared.position_out.store(target, Ordering::Relaxed);
+                if let Some(clock) = self.presentation_clock() { clock.reset(); }
                 q.target = target;
                 q.eof = false;
                 q.error = None;

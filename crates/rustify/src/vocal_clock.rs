@@ -3,6 +3,18 @@ use super::*;
 pub use spotyrust_lyrics::Clock;
 
 impl Desk {
+    /// Use the device clock only for the current local track. A departing
+    /// page and remote devices have their own playback positions.
+    pub(super) fn lyric_time(&self, pos: u64, old: bool) -> u64 {
+        let local = !old && self.v.connect_remote.is_empty() && !self.audio.audio_loading;
+        let audible = if local {
+            self.audio.presentation.as_ref().and_then(|c| c.position_ms(std::time::Instant::now()))
+        } else {
+            None
+        };
+        audible.unwrap_or(pos).saturating_add_signed(self.extra.offset as i64)
+    }
+
     pub(super) fn vocal_time(&mut self, l: &lyrics::Lyrics, now: u64) -> u64 {
         let Some(i) = playback::active_line(l, now) else {
             return now;
@@ -34,13 +46,15 @@ impl Desk {
         let key = (self.audio.playback_generation, line.start_ms, start);
         let clock = &mut self.v.vocal_clock;
         if !self.audio.is_playing() || self.audio.audio_loading {
-            return clock.paused_position(key, now);
+            return clock.paused_position(key, now).max(now.saturating_sub(100));
         }
         if now >= limit {
             return now;
         }
         let sample = self.player.equalizer().lyric_energy();
-        clock.step(key, now, limit, sample)
+        // Mixed audio is not isolated vocals. A quiet backing track must
+        // never stall an estimated cue for the rest of the word.
+        clock.step(key, now, limit, sample).max(now.saturating_sub(100))
     }
 }
 

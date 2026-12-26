@@ -1,0 +1,118 @@
+//! Presentation timeline shared by the device callback and lyric views.
+//! Never extrapolate past real samples, even if a decoder stalls.
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}};
+use std::time::{Duration, Instant};
+
+const CAPACITY: usize = 128;
+
+#[derive(Clone, Copy)]
+struct Block {
+    at: Instant,
+    first: u64,
+    end: u64,
+}
+
+struct Timeline {
+    rate: u64,
+    epoch: AtomicU64,
+    blocks: Mutex<VecDeque<Block>>,
+}
+
+#[derive(Clone)]
+pub struct PresentationClock(Arc<Timeline>);
+
+impl PresentationClock {
+    pub(crate) fn new(rate: u32) -> Self {
+        Self(Arc::new(Timeline {
+            rate: rate.max(1) as u64,
+            epoch: AtomicU64::new(0),
+            blocks: Mutex::new(VecDeque::with_capacity(CAPACITY)),
+        }))
+    }
+
+    pub(crate) fn epoch(&self) -> u64 {
+        self.0.epoch.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn reset(&self) {
+        let mut blocks = self.0.blocks.lock().unwrap_or_else(|e| e.into_inner());
+        blocks.clear();
+        self.0.epoch.fetch_add(1, Ordering::Release);
+    }
+
+    // Audio thread: no waiting, allocation or per-sample work.
+    pub(crate) fn record(&self, epoch: u64, at: Instant, first: u64, end: u64, capacity: usize) {
+        if end <= first || end - first > capacity as u64 { return; }
+        let Ok(mut blocks) = self.0.blocks.try_lock() else { return };
+        if self.epoch() != epoch { return; }
+        let mut at = at;
+        if let Some(prev) = blocks.back().copied() {
+            if first < prev.end {
+                blocks.clear();
+            } else if first == prev.end {
+                let expected = prev.at + Duration::from_secs_f64((prev.end - prev.first) as f64 / self.0.rate as f64);
+                // Ignore small timestamp jitter. Preserve real gaps between blocks.
+                if at < expected || at.duration_since(expected) < Duration::from_millis(2) {
+                    at = expected;
+                }
+            }
+        }
+        if blocks.len() == CAPACITY { blocks.pop_front(); }
+        blocks.push_back(Block { at, first, end });
+    }
+
+    pub fn position_ms(&self, now: Instant) -> Option<u64> {
+        let blocks = self.0.blocks.lock().ok()?;
+        let i = blocks.partition_point(|b| b.at <= now);
+        let block = *blocks.get(i.saturating_sub(1))?;
+        drop(blocks);
+        let elapsed = now.saturating_duration_since(block.at).as_nanos();
+        let delta = (elapsed * self.0.rate as u128 / 1_000_000_000).min(u64::MAX as u128) as u64;
+        let frame = block.first.saturating_add(delta).min(block.end);
+        Some(frame.saturating_mul(1000) / self.0.rate)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn queued_audio_is_not_audible_early() {
+        let c = PresentationClock::new(48000);
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        c.record(0, at(120), 0, 4800, 4800);
+        c.record(0, at(220), 4800, 9600, 4800);
+        assert_eq!(c.position_ms(at(60)), Some(0));
+        assert_eq!(c.position_ms(at(172)), Some(52));
+        assert_eq!(c.position_ms(at(245)), Some(125));
+        assert_eq!(c.position_ms(at(900)), Some(200));
+    }
+
+    #[test]
+    fn silence_and_seeks_do_not_advance_the_highlight() {
+        let c = PresentationClock::new(44100);
+        let t = Instant::now();
+        c.record(0, t, 44100, 48510, 4410);
+        c.record(0, t + Duration::from_millis(500), 48510, 52920, 4410);
+        assert_eq!(c.position_ms(t + Duration::from_millis(450)), Some(1100));
+        c.reset();
+        c.record(0, t, 48510, 52920, 4410);
+        assert_eq!(c.position_ms(t), None);
+        c.record(c.epoch(), t, 0, 4410, 4410);
+        assert_eq!(c.position_ms(t + Duration::from_millis(35)), Some(35));
+    }
+
+    #[test]
+    fn long_playback_keeps_sample_accuracy_with_bounded_history() {
+        let c = PresentationClock::new(48000);
+        let start = Instant::now();
+        for n in 0..10000u64 {
+            let at = start + Duration::from_millis(n * 10);
+            c.record(0, at, n * 480, n * 480 + 480, 480);
+            assert_eq!(c.position_ms(at + Duration::from_millis(5)), Some(n * 10 + 5));
+        }
+        assert_eq!(c.0.blocks.lock().unwrap().len(), CAPACITY);
+    }
+}
