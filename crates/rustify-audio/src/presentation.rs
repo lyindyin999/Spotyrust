@@ -68,9 +68,13 @@ impl PresentationClock {
         let block = *blocks.get(i.saturating_sub(1))?;
         drop(blocks);
         let elapsed = now.saturating_duration_since(block.at).as_nanos();
-        let delta = (elapsed * self.0.rate as u128 / 1_000_000_000).min(u64::MAX as u128) as u64;
-        let frame = block.first.saturating_add(delta).min(block.end);
-        Some(frame.saturating_mul(1000) / self.0.rate)
+        // Convert once. Truncating to whole frames first loses a millisecond
+        // at fractional boundaries such as 35 ms at 44.1 kHz.
+        let rate = self.0.rate as u128;
+        let start = block.first as u128 * 1_000_000_000;
+        let end = block.end as u128 * 1_000_000_000;
+        let current = start.saturating_add(elapsed.saturating_mul(rate)).min(end);
+        Some((current / (rate * 1_000_000)).min(u64::MAX as u128) as u64)
     }
 }
 

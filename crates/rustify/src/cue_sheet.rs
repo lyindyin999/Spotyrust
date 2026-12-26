@@ -36,7 +36,12 @@ fn read_spans(node: roxmltree::Node<'_, '_>, line: &mut LyricLine, depth: usize)
             }
             let start = line.words.len();
             let index = line.syllables.len();
-            if let Some(begin) = child.attribute("begin") {
+            // A word can enclose timed syllables with the same onset.
+            // Retain the innermost timing instead of duplicating its first cue.
+            let nested = child.children().any(|s| s.has_tag_name("span") &&
+                s.attribute("begin").is_some() &&
+                !s.attributes().any(|a| a.name() == "role" && a.value().starts_with("x-")));
+            if let Some(begin) = child.attribute("begin").filter(|_| !nested) {
                 let start_ms = time(begin)?;
                 if index >= 1024 || line.syllables.last().is_some_and(|s| s.start_ms >= start_ms) {
                     return None;
@@ -411,4 +416,66 @@ fn plus_real_boundaries_and_wrong_versions() {
     assert!(plus_parse(data, 161000, None).is_none());
     parsed.lines[0].words = "другая песня".into();
     assert!(plus_parse(data, 141000, Some(&parsed)).is_none());
+}
+
+// Prefer coverage across the song to one densely annotated line. Count at
+// most one boundary per word, so splitting syllables cannot inflate coverage.
+fn timing_quality(text: &Lyrics) -> (usize, usize, usize) {
+    let (mut words, mut starts, mut ends) = (0usize, 0usize, 0usize);
+    for line in &text.lines {
+        for word in line.words.split_whitespace() {
+            if !word.chars().any(char::is_alphanumeric) { continue; }
+            words += 1;
+            let start = word.as_ptr() as usize - line.words.as_ptr() as usize;
+            let stop = start + word.len();
+            let index = line.syllables.partition_point(|c| c.start < stop);
+            if let Some(cue) = index.checked_sub(1).map(|i| &line.syllables[i]) {
+                if cue.start >= start {
+                    starts += 1;
+                    if cue.end_ms.is_some_and(|end| end > cue.start_ms) { ends += 1; }
+                }
+            }
+        }
+    }
+    ((starts + ends) * 1000 / words.max(1), ends, starts)
+}
+
+pub(super) fn best_timing(db: Option<Lyrics>, plus: Option<Lyrics>) -> Option<Lyrics> {
+    match (db, plus) {
+        (Some(a), Some(b)) => Some(if timing_quality(&b) > timing_quality(&a) { b } else { a }),
+        (a, b) => a.or(b),
+    }
+}
+
+#[test]
+fn choose_coverage_before_density_and_prefer_exact_id_on_ties() {
+    let sample = |name: &str, end: Option<u64>| Lyrics {
+        provider: Some(name.into()),
+        lines: vec![LyricLine {
+            words: "раз два".into(),
+            syllables: vec![
+                Syllable { start: 0, start_ms: 0, end_ms: Some(200) },
+                Syllable { start: 7, start_ms: 300, end_ms: end },
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let a = sample("db", None);
+    let b = sample("plus", Some(500));
+    assert!(timing_quality(&b) > timing_quality(&a));
+    assert_eq!(best_timing(Some(a), Some(b)).unwrap().provider.as_deref(), Some("plus"));
+    assert_eq!(best_timing(Some(sample("db", None)), Some(sample("plus", None))).unwrap().provider.as_deref(), Some("db"));
+    assert!(best_timing(None, None).is_none());
+}
+
+#[test]
+fn nested_syllables_keep_the_rest_within_a_word() {
+    let source = r#"<tt><body><p begin="1s"><span begin="1s" end="2s"><span begin="1s" end="1.2s">му</span><span begin="1.8s" end="2s">за</span></span></p></body></tt>"#;
+    let text = parse(source.as_bytes()).unwrap();
+    let line = &text.lines[0];
+    assert_eq!(line.syllables.len(), 2);
+    assert_eq!(line.syllables[1].start, "му".len());
+    let fill = crate::verse::fill_at(line, 1500, 1000);
+    assert_eq!((fill(0).0, fill(4).0), (1., 0.));
 }

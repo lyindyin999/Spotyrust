@@ -99,10 +99,19 @@ impl Jobs {
                             let db = cue_sheet::fetch(uri, song.duration_ms);
                             let plus = cue_sheet::detailed(song, reference);
                             tokio::pin!(db, plus);
+                            let grace = Duration::from_millis(300);
                             let result = tokio::select! {
                                 biased;
-                                a = &mut db => if a.is_some() { a } else { plus.await },
-                                b = &mut plus => if b.is_some() { b } else { db.await },
+                                a = &mut db => match a {
+                                    None => plus.await,
+                                    Some(a) => cue_sheet::best_timing(Some(a),
+                                        tokio::time::timeout(grace, plus).await.ok().flatten()),
+                                },
+                                b = &mut plus => match b {
+                                    None => db.await,
+                                    Some(b) => cue_sheet::best_timing(
+                                        tokio::time::timeout(grace, db).await.ok().flatten(), Some(b)),
+                                },
                             };
                             if let Some(text) = result {
                                 return Ok(Page::Lyrics(text));
