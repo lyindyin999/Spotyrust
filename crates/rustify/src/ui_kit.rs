@@ -971,6 +971,9 @@ pub struct Art {
     failed: HashMap<String, (f64, bool)>,
     wall: Option<ImageId>,
     wall_light: f32,
+    stale_pending: bool,
+    compact_since: Option<f64>,
+    compact: bool,
     previous: Option<ImageId>,
     since: f64,
 }
@@ -1094,8 +1097,33 @@ impl Art {
         }
         *self = Self::default();
     }
+    fn mark_stale(&mut self) {
+        self.stale_pending = true;
+        self.images.values_mut().for_each(|e| e.old = true);
+    }
+
+    // Allow quick trips to the mini player without discarding the library.
+    pub fn set_compact(&mut self, mini: bool, now: f64) {
+        if mini {
+            self.compact = now - *self.compact_since.get_or_insert(now) >= 15.;
+        } else {
+            self.compact_since = None;
+            self.compact = false;
+        }
+    }
+
     pub fn trim(&mut self, ctx: &mut Context) {
-        let full = self.bytes > ART_BUDGET || self.images.len() > MAX_ART_IMAGES;
+        let (budget, limit) = if self.compact {
+            (ART_BUDGET / 4, MAX_ART_IMAGES / 4)
+        } else {
+            (ART_BUDGET, MAX_ART_IMAGES)
+        };
+        let full = self.bytes > budget || self.images.len() > limit;
+        if !full && !self.stale_pending { return; }
+        if self.stale_pending {
+            self.stale_pending = self.images.values().any(|e| e.old &&
+                (ctx.frame.saturating_sub(e.seen) <= 1 || Some(e.blur) == self.wall || Some(e.blur) == self.previous));
+        }
         let mut candidates: Vec<_> = self.images.iter()
             .filter(|(_, e)| (full || e.old) && ctx.frame.saturating_sub(e.seen) > 1
                 && Some(e.blur) != self.wall && Some(e.blur) != self.previous)
@@ -1106,7 +1134,7 @@ impl Art {
         let mut count = self.images.len();
         let mut remove = Vec::new();
         for (_, key, old, size) in candidates {
-            if old || bytes > ART_BUDGET || count > MAX_ART_IMAGES {
+            if old || bytes > budget || count > limit {
                 remove.push(key.to_owned());
                 bytes -= size;
                 count -= 1;
@@ -1308,7 +1336,7 @@ impl Desk {
     /// Covers on screen stay until they have arrived in the new quality.
     pub fn set_artwork(&mut self, ctx: &mut Context, quality: ArtworkQuality) {
         self.extra.artwork = quality;
-        self.art.images.values_mut().for_each(|e| e.old = true);
+        self.art.mark_stale();
         self.art.trim(ctx);
         self.save();
         ctx.request_repaint()
@@ -1657,7 +1685,7 @@ mod tests {
         let (id, born, _) = art.picture(&ctx, &jobs, &set, 460., highest).unwrap();
         assert_eq!((id, born), (art.images[&best].id, f64::NEG_INFINITY));
         // After a change to Low the old picture stays until the small one is there.
-        art.images.values_mut().for_each(|e| e.old = true);
+        art.mark_stale();
         for _ in 0..3 {
             ctx.frame += 1;
             art.trim(&mut ctx);
@@ -1680,13 +1708,47 @@ mod tests {
         for key in ["visible", "scrolled away"] {
             art.insert(&mut ctx, key.into(), Ok(pixels()));
         }
-        art.images.values_mut().for_each(|e| e.old = true);
+        art.mark_stale();
         art.images.get_mut("scrolled away").unwrap().seen = 2;
         art.trim(&mut ctx);
         assert_eq!(art.images.keys().collect::<Vec<_>>(), ["visible"]);
         ctx.frame += 2;
         art.trim(&mut ctx);
         assert!(art.images.is_empty() && art.bytes == 0);
+    }
+
+    #[test]
+    fn compact_budget_waits_then_evicts_only_cold_images() {
+        let mut ctx = Context::new();
+        let mut art = Art::default();
+        for i in 0..30 {
+            art.insert(&mut ctx, i.to_string(), Ok(pixels()));
+        }
+        ctx.frame += 3;
+        art.wall = Some(art.images["0"].blur);
+        art.previous = Some(art.images["1"].blur);
+        art.images.get_mut("2").unwrap().seen = ctx.frame;
+        art.set_compact(true, 5.);
+        art.set_compact(true, 19.);
+        art.trim(&mut ctx);
+        assert_eq!(art.images.len(), 30);
+        art.set_compact(true, 20.);
+        art.trim(&mut ctx);
+        assert_eq!(art.images.len(), MAX_ART_IMAGES / 4);
+        for key in ["0", "1", "2"] {
+            assert!(art.images.contains_key(key));
+        }
+        art.set_compact(false, 21.);
+        assert!(!art.compact);
+        art.mark_stale();
+        art.trim(&mut ctx);
+        assert_eq!(art.images.len(), 3);
+        art.wall = None;
+        art.previous = None;
+        ctx.frame += 2;
+        art.trim(&mut ctx);
+        assert!(art.images.is_empty());
+        assert!(!art.stale_pending);
     }
 
     #[test]

@@ -78,6 +78,25 @@ enum Auth {
     Ready(AuthSession),
     Approved(login::StoredSession),
 }
+// The first window needs only these two values. Skip allocating histories,
+// saved playlist orders and other collections until the session opens.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct WindowPrefs {
+    zoom: i8,
+    reduce: bool,
+}
+
+#[test]
+fn first_window_reads_only_display_settings() {
+    let saved = br#"{"zoom":-2,"reduce":true,"local_recent":[{"uri":"example"}]}"#;
+    let prefs: WindowPrefs = serde_json::from_slice(saved).unwrap();
+    assert_eq!(prefs.zoom, -2);
+    assert!(prefs.reduce);
+    let initial: WindowPrefs = serde_json::from_str("{}").unwrap();
+    assert_eq!((initial.zoom, initial.reduce), (0, false));
+}
+
 struct Rustify {
     #[cfg(windows)]
     start_minimized: bool,
@@ -409,7 +428,13 @@ impl App for Rustify {
         !cfg!(windows)
     }
     fn minimized_interval(&self) -> Option<Duration> {
-        Some(Duration::from_millis(if self.desk.as_ref().is_some_and(Desk::remote_ab_active) { 125 } else { 400 }))
+        let delay = match self.desk.as_ref() {
+            Some(d) if d.remote_ab_active() => 125,
+            Some(d) if d.audio.now_playing.is_none() && !d.audio.audio_loading
+                && d.v.connect_remote.is_empty() && d.v.pending_play.is_none() => 800,
+            _ => 400,
+        };
+        Some(Duration::from_millis(delay))
     }
     fn minimized_update(&mut self) {
         self.poll_auth();
@@ -496,6 +521,7 @@ impl App for Rustify {
         }
         let mut drew_mini = false;
         if let Some(d) = self.desk.as_mut() {
+            d.art.set_compact(self.mini.active(), ctx.time);
             d.tick(ctx);
             if self.mini.active() && !d.can_mini_player() {
                 if let Some(w) = self.window.as_deref() { self.mini.exit(w); }
@@ -632,7 +658,7 @@ fn run_app() -> Result<(), String> {
     let entered = rt.enter();
     let stored = std::fs::read(user_data::data_dir().join("interface.json"))
         .ok()
-        .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
+        .and_then(|b| serde_json::from_slice::<WindowPrefs>(&b).ok());
     let app = Rustify {
         #[cfg(windows)]
         start_minimized: startup == autostart::Mode::Minimized,
