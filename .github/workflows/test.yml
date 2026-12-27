@@ -128,6 +128,8 @@ jobs:
           sudo apt-get install -y libasound2-dev libpulse-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libvulkan1 libssl-dev libdbus-1-dev
           rustup default stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - run: |
           mkdir -p "$RUSTIFY_FIXTURE/art" "$LAB_OUT"
           mkdir -m 700 "$XDG_RUNTIME_DIR"

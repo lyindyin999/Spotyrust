@@ -1318,6 +1318,7 @@ async fn immersion_walk() {
         fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
             self.0.tick(ctx);
             self.0.audio = self.2.clone();
+            if self.0.updater.visible() { self.0.updater.dismiss(ctx.time); }
             self.0.shell(ctx,self.1);
         }
     }
@@ -1346,7 +1347,7 @@ async fn immersion_walk() {
             frame.save(w.out.join(format!("{name}-{suffix}.png"))).unwrap();
         };
         host.step(&mut p,0.02,&[E::PointerMoved(vec2(5.,5.))]);
-        host.step(&mut p,5.1,&[]);
+        for _ in 0..11 { host.step(&mut p,0.51,&[]); }
         for _ in 0..10 { host.step(&mut p,0.08,&[]); }
         save(&host,"player");
         assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
@@ -1370,7 +1371,7 @@ async fn immersion_walk() {
         assert!(previous == p.0.route);
         p.0.v.expanded = true;
         p.0.v.stage.mode = 1;
-        host.step(&mut p,5.1,&[]);
+        for _ in 0..11 { host.step(&mut p,0.51,&[]); }
         assert!(host.ctx.get::<bool>(Id::new("idle-show-words")));
     }
 }
