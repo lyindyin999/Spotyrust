@@ -1309,3 +1309,68 @@ async fn covers_and_debug_info_in_settings() {
     let [text] = &copied[..] else { panic!("copied {} times", copied.len()) };
     assert!(text.starts_with(&format!("**Rustify** {}", debug_info::build())) && text.contains("- RAM: ") && !text.contains("Mira"), "{text}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "offline rendering with RUSTIFY_FIXTURE and a graphics adapter"]
+async fn immersion_walk() {
+    struct Preview(Desk, ImageId, Arc<PlayerState>);
+    impl App for Preview {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            self.0.tick(ctx);
+            self.0.audio = self.2.clone();
+            self.0.shell(ctx,self.1);
+        }
+    }
+    for (name, size, long) in [("wide", NORMAL, false), ("compact", SMALL, true)] {
+        let w = Walk::new(size).await;
+        let mut host = w.host;
+        let mut track = fixture::all_tracks().into_iter()
+            .find(|t| t.uri.ends_with("water1")).unwrap();
+        if long {
+            track.title = "The Last Train Home (Live at the Observatory, Anniversary Edition)".into();
+            track.artist_names = "Vera Lund, Night Ferry & The Observatory Orchestra".into();
+        }
+        let route = Route::Lyrics(track.uri.clone());
+        let mut state = PlayerState::default();
+        state.position_ms = 74000;
+        state.duration_ms = track.duration_ms;
+        state.now_playing = Some(track);
+        state.playing = true;
+        state.paused = false;
+        let mut p = Preview(w.app.0, w.app.1, Arc::new(state));
+        let previous = p.0.route.clone();
+        let data = fixture::page(&route).await.unwrap().unwrap();
+        p.0.pages.insert(route, Arc::new(data));
+        let save = |h: &Headless, suffix: &str| {
+            let frame = image::RgbaImage::from_raw(size.0,size.1,h.pixels()).unwrap();
+            frame.save(w.out.join(format!("{name}-{suffix}.png"))).unwrap();
+        };
+        host.step(&mut p,0.02,&[E::PointerMoved(vec2(5.,5.))]);
+        host.step(&mut p,5.1,&[]);
+        for _ in 0..10 { host.step(&mut p,0.08,&[]); }
+        save(&host,"player");
+        assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
+        assert!(!host.ctx.get::<bool>(Id::new("idle-show-words")));
+        let art: Rect = host.ctx.get(Id::new("idle-art"));
+        let controls: Rect = host.ctx.get(Id::new("idle-controls"));
+        host.step(&mut p,0.02,&[E::PointerMoved(art.center()+art.size()*0.32)]);
+        for _ in 0..8 { host.step(&mut p,0.06,&[]); }
+        save(&host,"hover");
+        assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
+        let button = vec2(controls.right()-18.,controls.bottom()-37.);
+        host.step(&mut p,0.04,&[E::PointerMoved(button)]);
+        host.step(&mut p,0.02,&[E::PointerDown]);
+        host.step(&mut p,0.02,&[E::PointerUp]);
+        for _ in 0..12 { host.step(&mut p,0.05,&[]); }
+        save(&host,"words");
+        assert!(host.ctx.get::<bool>(Id::new("idle-show-words")));
+        host.step(&mut p,0.02,&[E::PointerMoved(vec2(1.,1.))]);
+        host.step(&mut p,0.55,&[]);
+        assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
+        assert!(previous == p.0.route);
+        p.0.v.expanded = true;
+        p.0.v.stage.mode = 1;
+        host.step(&mut p,5.1,&[]);
+        assert!(host.ctx.get::<bool>(Id::new("idle-show-words")));
+    }
+}
