@@ -1318,7 +1318,7 @@ async fn immersion_walk() {
         fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
             self.0.tick(ctx);
             self.0.audio = self.2.clone();
-            if self.0.updater.visible() { self.0.updater.dismiss(ctx.time); }
+            assert!(!self.0.updater.visible(), "unexpected update in offline mode");
             self.0.shell(ctx,self.1);
         }
     }

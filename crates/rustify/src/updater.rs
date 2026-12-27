@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
-const RELEASES_API: &str = "https://api.github.com/repos/Davidonchik/rustify/releases/latest";
+const RELEASES_API: &str = "https://api.github.com/repos/lyindyin999/Spotyrust/releases/latest";
 const MAX_UPDATE_BYTES: u64 = 400 * 1024 * 1024;
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -92,7 +92,7 @@ fn asset_name(version: &str) -> String {
 
 fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
-        .user_agent(format!("Rustify/{CURRENT_VERSION}"))
+        .user_agent(format!("spotyrust/{CURRENT_VERSION}"))
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(seconds))
         .build()
@@ -101,12 +101,17 @@ fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, String> {
 
 fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
     let client = http_client(18)?;
-    let release: ReleaseJson = client
+    let response = client
         .get(RELEASES_API)
         .header("Accept", "application/vnd.github+json")
         .header("Cache-Control", "no-cache")
         .send()
-        .map_err(|e| format!("update check: {e}"))?
+        .map_err(|e| format!("update check: {e}"))?;
+    // GitHub returns 404 before the first public release.
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let release: ReleaseJson = response
         .error_for_status()
         .map_err(|e| format!("update check: {e}"))?
         .json()
@@ -676,7 +681,9 @@ impl Drop for Updater {
 
 impl Updater {
     pub fn check(&mut self, manual: bool) {
-        // Never install upstream releases over this fork.
+        // Fixture runs must never contact the live release service.
+        if cfg!(feature = "lab") { return; }
+        // macOS previews are installed manually.
         if cfg!(target_os = "macos") {
             self.status = "spotyrust · обновление через Build.command".into();
             return;

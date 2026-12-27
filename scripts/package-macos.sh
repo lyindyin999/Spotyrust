@@ -63,6 +63,12 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+for key in CFBundleShortVersionString CFBundleVersion; do
+    actual="$(/usr/libexec/PlistBuddy -c "Print :$key" "$APP/Contents/Info.plist")"
+    [[ "$actual" == "$VERSION" ]] || { echo "unexpected $key: $actual"; exit 1; }
+done
+echo "Verified spotyrust.app version $VERSION"
+
 if command -v codesign >/dev/null 2>&1; then
     # Ad-hoc signature so Apple Silicon can run the app locally without a
     # Developer ID. For public distribution without Gatekeeper warnings,
