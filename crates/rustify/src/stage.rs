@@ -16,6 +16,20 @@ pub(crate) fn phase(time: f64, start: f64, duration: f64) -> f32 {
     let x = ((time - start) / duration).clamp(0., 1.) as f32;
     1. - (1. - x).powi(3) * (1. + 3. * x)
 }
+/// Motion is relative to the artwork, so its edges have the same depth
+/// regardless of window size. A held pointer increases the response.
+pub(super) fn cover_tilt(ui: &mut Ui, a: Rect, reduce: bool) -> Vec2 {
+    if reduce || ui.ctx.theme.reduce_motion { return vec2(0.,0.); }
+    let input = &ui.ctx.input;
+    let target = input.pointer.filter(|p| a.expand(12.).contains(*p)).map_or(vec2(0.,0.), |p| {
+        let d = p - a.center();
+        let k = if input.down { 2.45 } else { 1.65 };
+        vec2((k*d.x/a.width().max(1.)).clamp(-1.,1.), (k*d.y/a.height().max(1.)).clamp(-1.,1.))
+    });
+    let id = ui.make_id("cover-spring");
+    ui.ctx.animate_vec2(id, target, Tuning::new(0.24, 1.)).value()
+}
+
 fn device_icon(kind: connect::DeviceKind) -> Icon {
     use connect::DeviceKind as K;
     match kind {
@@ -493,48 +507,58 @@ impl Desk {
     /// offsets and expanded player mode are untouched.
     pub(super) fn immersion(&mut self, ctx: &mut Context, screen: Rect, opacity: f32) {
         let Some(song) = self.audio.now_playing.clone() else { return };
-        let key = Route::Lyrics(song.uri.clone());
-        if song.uri.starts_with("spotify:track:") || local_files::is_local_uri(&song.uri) {
-            self.ensure(&key);
-        }
-        let timed = matches!(self.pages.get(&key).map(Arc::as_ref),
-            Some(Page::Lyrics(l)) if l.sync_type != "UNSYNCED" && l.lines.iter().any(|x| !x.words.is_empty()));
-        let margin = (screen.width() * 0.045).clamp(18., 76.);
-        let a = screen.shrink(margin.min(screen.height() * 0.08));
+        let words: bool = ctx.get(Id::new("idle-show-words"));
+        let margin = (screen.width() * 0.045).clamp(16., 76.);
+        let a = screen.shrink(margin.min(screen.height() * 0.06));
         region(ctx, "immersion", a, |ui| {
             ui.opacity = opacity;
-            let (w,h) = (a.width(), a.height());
+            let (w,h) = (a.width(),a.height());
             let wide = w >= 680. && h >= 330.;
-            let gap = (w * 0.05).clamp(20., 80.);
-            let column = if timed && wide { (w * 0.36).min(510.) }
-                else if wide { (w * 0.48).min(720.) } else { w };
-            let title_size = (w * 0.040).clamp(34., 60.).min(h * 0.14);
-            let by_size = (title_size * 0.62).clamp(20., 36.);
-            let name = item_title(&song.uri, &song.title);
-            let text_width = if !timed && wide { w - column - gap } else { column };
-            let title = clamp(ui, name, title_size, Weight::Bold, text_width, if wide { 2 } else { 1 });
-            let by = clamp(ui, &song.artist_names, by_size, Weight::Medium, text_width, 1);
-            let meta = title.size.y + by.size.y + 10.;
-            let (x,y) = if wide && !timed {
+            let gap = (w * 0.05).clamp(20.,80.);
+            let column = if wide && words { (w * 0.37).clamp(280.,530.) }
+                else if wide { (w * 0.47).min(720.) } else { w };
+            let width = if wide && !words { w-column-gap } else { column };
+            let size = (w * 0.04).clamp(34.,60.).min(h * 0.12).min(width * 0.12);
+            let by_size = (size * 0.62).clamp(18.,36.);
+            let title = clamp(ui, item_title(&song.uri,&song.title), size, Weight::Bold,
+                width, if wide && h > 490. { 2 } else { 1 });
+            let by = clamp(ui,&song.artist_names,by_size,Weight::Medium,width,1);
+            let meta = title.size.y + by.size.y + 8.;
+            let deck = meta + 112.;
+            let (art, x, y) = if wide && !words {
                 let z = column.min(h);
-                self.now_art(ui, sub(a, (column-z)*0.5, (h-z)*0.5, z, z));
-                (column+gap, (h-meta)*0.5)
-            } else if timed && !wide {
-                (0.,0.)
+                (sub(a,(column-z)*0.5,(h-z)*0.5,z,z),column+gap,(h-deck)*0.5)
+            } else if !wide && words {
+                let z = ((h-deck)*0.31).clamp(42.,112.);
+                (sub(a,(w-z)*0.5,0.,z,z),0.,z+8.)
             } else {
-                let z = column.min((h-meta-24.).max(0.));
-                let top = (h-z-meta-24.)*0.5;
-                if z >= 48. { self.now_art(ui, sub(a, (column-z)*0.5, top, z, z)); }
-                (0., top+z+24.)
+                let z = column.min((h-deck-18.).max(40.));
+                let top = ((h-deck-18.-z)*0.5).max(0.);
+                (sub(a,(column-z)*0.5,top,z,z),0.,top+z+18.)
             };
-            ui.painter().text(a.min + vec2(x,y), &title, WHITE);
-            ui.painter().text(a.min + vec2(x,y+title.size.y+10.), &by, Color::white(0.78));
-            if timed {
-                let panel = if wide { sub(a, column+gap, 0., w-column-gap, h) }
-                    else { sub(a, 0., meta+14., w, (h-meta-14.).max(1.)) };
-                if panel.height() > 84. {
-                    self.verse(ui, panel, &song, self.audio.position_ms, w >= 760., false);
-                }
+            ui.ctx.set(Id::new("idle-art"), art);
+            self.stage_art(ui,art);
+            ui.painter().text(a.min+vec2(x,y),&title,WHITE);
+            ui.painter().text(a.min+vec2(x,y+title.size.y+8.),&by,Color::white(0.78));
+            let controls = sub(a,x,y+meta+8.,width,98.);
+            ui.ctx.set(Id::new("idle-controls"), sub(a,x,y,width,deck));
+            if song.narration.is_none() {
+                self.progress(ui, sub(controls,0.,0.,width,32.));
+            }
+            let scale = ((width - 46.) / 254.).clamp(0.70,1.10);
+            let mid = vec2(controls.center().x - 18.,controls.top()+67.);
+            self.transport(ui,mid,scale);
+            if icon(ui,"idle-lyrics",sub(controls,width-36.,49.,36.,36.),
+                Icon::Lyrics,tr("Lyrics"),words) {
+                ui.ctx.set(Id::new("idle-show-words"),!words);
+                if self.v.expanded { self.show_mode(usize::from(!words)); }
+                ui.ctx.request_repaint();
+            }
+            let panel = if wide { sub(a,column+gap,0.,w-column-gap,h) }
+                else { sub(a,0.,y+deck+10.,w,(h-y-deck-10.).max(0.)) };
+            ui.ctx.set(Id::new("idle-words"), if words { panel } else { art });
+            if words && panel.height() > 60. {
+                self.verse(ui,panel,&song,self.audio.position_ms,w>=760.,false);
             }
         });
     }
@@ -600,10 +624,11 @@ impl Desk {
     }
     /// The artwork of the big player: a press plays or pauses.
     fn stage_art(&mut self, ui: &mut Ui, a: Rect) {
-        let tilt: Vec2 = ui.ctx.get(Id::new("stage-tilt"));
+        let idle: bool = ui.ctx.get(Id::new("stage-idle"));
+        let tilt = cover_tilt(ui, a, self.extra.reduce);
         let origin: Rect = ui.ctx.get(Id::new("stage-origin"));
-        let motion = !ui.ctx.theme.reduce_motion && !self.extra.reduce && self.v.stage.mode == 0;
-        let a = if motion && origin.width() > 0. && ui.opacity < 1. {
+        let motion = !ui.ctx.theme.reduce_motion && !self.extra.reduce;
+        let a = if motion && !idle && origin.width() > 0. && ui.opacity < 1. {
             let t = ui.opacity;
             Rect::from_center_size(origin.center() + (a.center() - origin.center()) * t,
                 origin.size() + (a.size() - origin.size()) * t)
@@ -632,6 +657,7 @@ impl Desk {
             self.now_art(ui, a);
         }
         ui.painter().tilt_card(start, tilt);
+        if idle { return; }
         let r = hit(ui, "art", a, if self.audio.is_playing() { tr("Pause") } else { tr("Play") }).0;
         if r.clicked() {
             self.toggle()

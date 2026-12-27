@@ -97,20 +97,7 @@ impl Desk {
             } else {
                 TextAlign::Left
             });
-        let b = rect(a.center().x - width * 0.5, a.top(), width, a.height() - 30.);
-        let provider = l
-            .provider_display_name
-            .as_deref()
-            .or(l.provider.as_deref())
-            .unwrap_or(tr("Lyrics"));
-        center(
-            ui,
-            rect(b.left(), b.bottom() + 4., width, 24.),
-            provider,
-            12.,
-            Weight::Medium,
-            MUTED,
-        );
+        let b = rect(a.center().x - width * 0.5, a.top(), width, a.height());
         ui.in_rect(("verse", &song.uri, big, immersive), b, |ui| {
             let id = ui.make_id(("metric", wrap.to_bits(), size.to_bits(), l.lines.len()));
             let pad = size * 0.78;

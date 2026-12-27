@@ -38,6 +38,47 @@ pub(super) fn activity(ctx: &Context) -> bool {
         || !i.text.is_empty() || i.preedit.is_some() || i.scroll.x != 0. || i.scroll.y != 0.
 }
 
+// Keep the cover, transport and lyrics interactive. Allow the pointer
+// to cross the blank space between them before dismissing the overlay.
+fn leave_at(now: f64, since: Option<f64>, protected: bool, moved: bool) -> (Option<f64>, bool) {
+    if protected { return (None, false); }
+    let started = since.or_else(|| moved.then_some(now));
+    (started, started.is_some_and(|t| now - t >= 0.42))
+}
+
+pub(super) fn wake(ctx: &mut Context, idle: bool) -> bool {
+    let key = Id::new("immersion-leave");
+    if !idle {
+        ctx.set(key, None::<f64>);
+        return activity(ctx);
+    }
+    let pointer = ctx.input.pointer;
+    let protected = pointer.is_some_and(|p| {
+        ["idle-art", "idle-controls", "idle-words"].iter().any(|name| {
+            ctx.try_get::<Rect>(Id::new(*name)).is_some_and(|r| r.expand(18.).contains(p))
+        })
+    }) || ctx.any_active();
+    let i = &ctx.input;
+    let moved = i.delta.x != 0. || i.delta.y != 0.;
+    let cancel = !i.keys.is_empty() || !i.text.is_empty() || i.back || i.forward
+        || (!protected && (i.pressed || i.secondary_clicked || i.scroll.x != 0. || i.scroll.y != 0.));
+    let previous = ctx.get(key);
+    let (since, leave) = leave_at(ctx.time, previous, protected, moved);
+    ctx.set(key, since);
+    if since.is_some() && !leave { ctx.request_repaint_after(Duration::from_millis(32)); }
+    cancel || leave
+}
+
+#[test]
+fn cover_and_controls_keep_immersion_alive() {
+    assert_eq!(leave_at(0.,None,false,false),(None,false));
+    let exit = leave_at(1.,None,false,true);
+    assert_eq!(exit, (Some(1.),false));
+    assert_eq!(leave_at(1.3,exit.0,true,true),(None,false));
+    assert!(leave_at(1.5,exit.0,false,false).1);
+    assert_eq!(leave_at(8.,None,true,true),(None,false));
+}
+
 pub(super) fn immersion_due(ctx: &mut Context, enabled: bool, input: bool) -> bool {
     let id = Id::new("stage-last-input");
     let (last, remaining) = deadline(ctx.try_get::<f64>(id), ctx.time, enabled, input);
@@ -330,8 +371,8 @@ impl Desk {
     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
         #[cfg(feature = "lab")]
         self.lab_keys(ctx);
-        let input = activity(ctx);
         let was_idle: bool = ctx.get(Id::new("stage-idle"));
+        let input = wake(ctx, was_idle);
         let editing = self.v.editing || self.v.library_typing || self.dj.editing;
         if was_idle && input {
             // Dismiss without activating controls underneath the artwork.
@@ -341,26 +382,26 @@ impl Desk {
             ctx.input.double_clicked = false;
         }
         let show_news = self.begin(ctx);
-        let eligible = self.audio.is_playing() && self.audio.now_playing.is_some()
-            && !self.audio.audio_loading && !editing && !show_news && !ctx.any_active()
+        let eligible = (was_idle || (self.audio.is_playing() && !self.audio.audio_loading))
+            && self.audio.now_playing.is_some() && !editing && !show_news && (was_idle || !ctx.any_active())
             && self.v.menu.is_none() && self.v.artist_modal.is_none()
             && self.v.credits.is_none() && !self.dj.open && !self.updater.visible();
         let idle = immersion_due(ctx, eligible, input);
-        let fade = ctx.animate_bool(Id::new("stage-idle-fade"), idle, Tuning::new(0.52, 1.)).clamp(0., 1.);
         ctx.set(Id::new("stage-fade"), 0f32);
-        let active = self.v.expanded && self.v.stage.mode == 0 && self.audio.now_playing.is_some()
-            && !ctx.theme.reduce_motion;
         let screen = ctx.screen;
-        let target = ctx.input.pointer.filter(|p| active && !idle && screen.contains(*p)).map_or(vec2(0., 0.), |p| {
-            let d = p - screen.center();
-            vec2(2. * d.x / screen.width().max(1.), 2. * d.y / screen.height().max(1.))
-        });
-        let tilt = ctx.animate_vec2(Id::new("stage-spring"), target, Tuning::new(0.38, 1.)).value();
-        ctx.set(Id::new("stage-tilt"), if active { tilt } else { vec2(0., 0.) });
         self.backdrop(ctx, g);
         if idle {
-            let opacity = if ctx.theme.reduce_motion || self.extra.reduce { 1. } else { 0.55 + 0.45 * fade };
-            self.immersion(ctx, screen, opacity);
+            if !was_idle {
+                ctx.set(Id::new("idle-show-words"), self.v.expanded && self.v.stage.mode == 1);
+                ctx.set(Id::new("idle-enter"), ctx.time);
+            }
+            let start: f64 = ctx.get(Id::new("idle-enter"));
+            let opacity = if ctx.theme.reduce_motion || self.extra.reduce { 1. } else {
+                let t = ((ctx.time - start) / 0.48).clamp(0., 1.) as f32;
+                if t < 1. { ctx.request_repaint(); }
+                t * t * (3. - 2. * t)
+            };
+            self.immersion(ctx, screen.translate(vec2(0., (1.-opacity)*12.)), opacity);
             return;
         }
         self.layout(ctx);

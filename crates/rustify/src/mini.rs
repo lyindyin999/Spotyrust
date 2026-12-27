@@ -590,11 +590,6 @@ fn mini_lyrics_panel(ui:&mut Ui,a:Rect,snapshot:&Snapshot)->bool{
             false
         });
     };
-    let source=if snapshot.lyrics.local{tr("Local lyrics")}else{
-        l.provider_display_name.as_deref().or(l.provider.as_deref()).unwrap_or(tr("Lyrics"))
-    };
-    let src=rect(a.right()-160.,a.top()+5.,150.,21.);
-    center(ui,src,source,10.,Weight::Medium,MUTED);
     let now = snapshot.lyric_time;
     let active=crate::playback::active_line(l,now);
     if snapshot.playing && !snapshot.loading {
@@ -678,9 +673,9 @@ pub fn draw(
     artwork: impl FnOnce(&mut Ui, Rect),
 ) -> Option<MiniAction> {
     use rustify_player::{AbRepeatAction,MIN_AB_GAP_MS};
-    let input = shell::activity(ctx);
     let was_idle: bool = ctx.get(Id::new("stage-idle"));
-    let idle = shell::immersion_due(ctx, snapshot.playing && snapshot.has_track && !snapshot.loading, input);
+    let input = shell::wake(ctx, was_idle);
+    let idle = shell::immersion_due(ctx, snapshot.has_track && (was_idle || snapshot.playing && !snapshot.loading), input);
     let escape=ctx.input.take_key(Key::Escape) && !was_idle;
     if was_idle && input {
         ctx.input.pressed = false;
@@ -695,28 +690,13 @@ pub fn draw(
     let art=artwork_bounds(l);
     let radius=artwork_radius(art);
     if idle {
-        Panel::new("mini-immersion",a.expand(32.)).padding(32.).corner(0.).show(ctx,|ui| {
-            let lyrics = snapshot.lyrics.open && a.height() >= 218.;
-            let tall = !lyrics && a.height() >= 238.;
-            let side = if tall { (a.height()-100.).min(a.width()-32.) } else { 64. };
-            let y = if tall { (a.height()-side-74.)*0.5 } else if lyrics { 12. } else { (a.height()-side)*0.5 };
-            let x = if tall { (a.width()-side)*0.5 } else { 12. };
-            let bounds = sub(a,x,y,side,side);
-            let mask = ui.mask;
-            ui.mask = ui.painter().add_mask(bounds,12.,false,rust_glass::paint::Feather::default());
-            artwork(ui,bounds);
-            ui.mask = mask;
-            let tx = if tall { 14. } else { x+side+12. };
-            let ty = if tall { y+side+8. } else { y+4. };
-            let width = (a.width()-tx-12.).max(1.);
-            text(ui,sub(a,tx,ty,width,30.),&snapshot.title,if tall { 25. } else { 21. },Weight::Bold,WHITE);
-            text(ui,sub(a,tx,ty+30.,width,22.),&snapshot.artist,17.,Weight::Medium,Color::white(0.8));
-            if lyrics {
-                mini_lyrics_panel(ui,sub(a,10.,86.,a.width()-20.,a.height()-96.),snapshot);
-            }
-        });
-        return None;
+        ctx.set(Id::new("idle-art"), art);
+        ctx.set(Id::new("idle-controls"),compact);
+        ctx.set(Id::new("idle-words"),a);
     }
+    let zoom = if ctx.theme.reduce_motion { if idle {1.} else {0.} } else {
+        ctx.animate_bool(Id::new("mini-zoom"),idle,Tuning::new(0.42,1.)).clamp(0.,1.)
+    };
     let mut action=None;
     // chrome::native_frame enables DPI-aware DWM rounding. Paint through
     // the client edges; a GDI region would disable antialiased corners.
@@ -726,7 +706,10 @@ pub fn draw(
             // Glass antialiases even square edges. Put its coverage ramp
             // one physical pixel outside the viewport at every scale.
             let bleed=1./ui.ctx.pixels_per_point;
-            artwork(ui,art.expand(bleed));
+            let tilt = stage::cover_tilt(ui,art,false);
+            let start = ui.painter().shape_count();
+            artwork(ui,art.expand(bleed + 10.*zoom));
+            ui.painter().tilt_card(start,tilt);
             // Feather one continuous scrim so no two antialiased edges meet.
             let shade=sub(compact,-bleed,compact.height()-188.,compact.width()+2.*bleed,188.+bleed);
             let previous_mask=ui.mask;
@@ -739,13 +722,16 @@ pub fn draw(
         } else {
             let previous_mask=ui.mask;
             ui.mask=ui.painter().add_mask(art,radius,false,rust_glass::paint::Feather::default());
+            let tilt = stage::cover_tilt(ui,art,false);
+            let start = ui.painter().shape_count();
             artwork(ui,art);
+            ui.painter().tilt_card(start,tilt);
             ui.mask=previous_mask;
             ui.painter().stroke(art.shrink(0.5),radius,1.,Color::white(0.12));
         }
         let meta_artist=if snapshot.loading {tr("Loading track…")} else {&snapshot.artist};
-        text(ui,l.title,&snapshot.title,if cover{18.}else{14.},Weight::Bold,if cover{WHITE}else{text_color()});
-        text(ui,l.artist,meta_artist,if cover{13.}else{11.},Weight::Regular,
+        text(ui,l.title,&snapshot.title,if cover{18.+3.*zoom}else{14.+2.*zoom},Weight::Bold,if cover{WHITE}else{text_color()});
+        text(ui,l.artist,meta_artist,if cover{13.+3.*zoom}else{11.+2.*zoom},Weight::Regular,
             if cover{Color::white(0.86)}else{muted_color()});
         label_node(ui,"mini-title-label",l.title,&snapshot.title);
         label_node(ui,"mini-artist-label",l.artist,meta_artist);

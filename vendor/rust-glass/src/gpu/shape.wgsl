@@ -200,7 +200,10 @@ fn fs(in: VOut) -> @location(0) vec4f {
                 let tilt = s.color2.xy;
                 let uv = (p - center) / max(half, vec2f(1.0));
                 let dist = dot(uv, vec2f(0.85, 0.38)) - dot(tilt, vec2f(0.88, 0.42));
-                let sheen = exp(-7.0 * dist * dist) * min(length(tilt), 1.0) * 0.065;
+                let broad = exp(-6.0 * dist * dist) * 0.115;
+                let glint = exp(-86.0 * (dist - 0.13) * (dist - 0.13)) * 0.075;
+                let rim = smoothstep(0.90, 1.0, max(abs(uv.x), abs(uv.y))) * 0.07;
+                let sheen = (broad + glint + rim) * min(length(tilt) * 1.45, 1.0);
                 color = vec4f(mix(color.rgb, vec3f(1.0), sheen), color.a);
             }
         } else {
