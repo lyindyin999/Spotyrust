@@ -519,9 +519,14 @@ impl Desk {
                 else if wide { (w * 0.47).min(720.) } else { w };
             let width = if wide && !words { w-column-gap } else { column };
             let size = (w * 0.04).clamp(34.,60.).min(h * 0.12).min(width * 0.12);
-            let by_size = (size * 0.62).clamp(18.,36.);
-            let title = clamp(ui, item_title(&song.uri,&song.title), size, Weight::Bold,
-                width, if wide && h > 490. { 2 } else { 1 });
+            let name = item_title(&song.uri, &song.title);
+            let by_size = (size * 0.62).clamp(18., 36.);
+            // Keep short titles at display size. A small reduction lets longer
+            // titles use the available width before wrapping or truncating.
+            let measured = ui.ctx.measure(name, size, Weight::Bold).x.max(1.);
+            let title_size = size * (width / measured).clamp(0.85, 1.);
+            let lines = if wide && h >= 430. { 2 } else { 1 };
+            let title = clamp(ui, name, title_size, Weight::Bold, width, lines);
             let by = clamp(ui,&song.artist_names,by_size,Weight::Medium,width,1);
             let meta = title.size.y + by.size.y + 8.;
             let deck = meta + 112.;

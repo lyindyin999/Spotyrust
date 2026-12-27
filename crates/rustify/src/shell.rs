@@ -81,8 +81,10 @@ fn cover_and_controls_keep_immersion_alive() {
 
 pub(super) fn immersion_due(ctx: &mut Context, enabled: bool, input: bool) -> bool {
     let id = Id::new("stage-last-input");
-    let (last, remaining) = deadline(ctx.try_get::<f64>(id), ctx.time, enabled, input);
-    ctx.set(id, last);
+    // A paused window can sleep for minutes between frames. Arm the timer
+    // on the first eligible frame so time asleep never counts as playback.
+    let (last, remaining) = deadline(ctx.get::<Option<f64>>(id), ctx.time, enabled, input);
+    ctx.set(id, enabled.then_some(last));
     if enabled && remaining > 0. {
         ctx.request_repaint_after(Duration::from_secs_f64(remaining));
     }

@@ -1369,9 +1369,17 @@ async fn immersion_walk() {
         host.step(&mut p,0.55,&[]);
         assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
         assert!(previous == p.0.route);
+        Arc::make_mut(&mut p.2).paused = true;
+        host.step(&mut p, 0.02, &[]);
+        Arc::make_mut(&mut p.2).paused = false;
+        host.step(&mut p, 60., &[]);
+        assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
         p.0.v.expanded = true;
         p.0.v.stage.mode = 1;
-        for _ in 0..11 { host.step(&mut p,0.51,&[]); }
+        host.step(&mut p, 4.9, &[]);
+        assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
+        host.step(&mut p, 0.2, &[]);
+        assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
         assert!(host.ctx.get::<bool>(Id::new("idle-show-words")));
     }
 }
