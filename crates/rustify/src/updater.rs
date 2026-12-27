@@ -99,7 +99,26 @@ fn http_client(seconds: u64) -> Result<reqwest::blocking::Client, String> {
         .map_err(|e| format!("network client: {e}"))
 }
 
-fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
+enum CheckResult {
+    NoRelease,
+    Current,
+    Manual(String),
+    Install(UpdateRelease),
+}
+
+fn mac_release(tag: &str, current: &str) -> Result<CheckResult, String> {
+    let v = tag.strip_prefix('v').unwrap_or(tag);
+    let valid = v.split('.').count() == 3 && v.split('.').all(|n|
+        !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && n.parse::<u32>().is_ok());
+    if !valid { return Err("unsupported release tag".into()); }
+    Ok(if version_newer(v, current) {
+        CheckResult::Manual(v.to_owned())
+    } else {
+        CheckResult::Current
+    })
+}
+
+fn fetch_latest() -> Result<CheckResult, String> {
     let client = http_client(18)?;
     let response = client
         .get(RELEASES_API)
@@ -109,15 +128,18 @@ fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
         .map_err(|e| format!("update check: {e}"))?;
     // GitHub returns 404 before the first public release.
     if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
+        return Ok(CheckResult::NoRelease);
     }
     let release: ReleaseJson = response
         .error_for_status()
         .map_err(|e| format!("update check: {e}"))?
         .json()
         .map_err(|e| format!("update check: {e}"))?;
+    if cfg!(target_os = "macos") {
+        return mac_release(&release.tag_name, CURRENT_VERSION);
+    }
     if !version_newer(&release.tag_name, CURRENT_VERSION) {
-        return Ok(None);
+        return Ok(CheckResult::Current);
     }
     let tag = release.tag_name.trim().to_string();
     let version = tag.trim_start_matches(['v', 'V']).to_string();
@@ -146,7 +168,7 @@ fn fetch_latest() -> Result<Option<UpdateRelease>, String> {
     let sha256 = checksum_from_sums(&sums, &asset.name)
         .ok_or_else(|| format!("no checksum for {}", asset.name))?;
     let _ = tag;
-    Ok(Some(UpdateRelease {
+    Ok(CheckResult::Install(UpdateRelease {
         version,
         asset: asset.name.clone(),
         url: asset.browser_download_url.clone(),
@@ -639,7 +661,7 @@ struct Transfer {
 }
 
 pub struct Updater {
-    check_rx: Option<Receiver<Result<Option<UpdateRelease>, String>>>,
+    check_rx: Option<Receiver<Result<CheckResult, String>>>,
     manual: bool,
     offer: Option<UpdateRelease>,
     transfer: Option<Transfer>,
@@ -683,11 +705,7 @@ impl Updater {
     pub fn check(&mut self, manual: bool) {
         // Fixture runs must never contact the live release service.
         if cfg!(feature = "lab") { return; }
-        // macOS previews are installed manually.
-        if cfg!(target_os = "macos") {
-            self.status = "spotyrust · обновление через Build.command".into();
-            return;
-        }
+        if cfg!(target_os = "macos") && !manual { return; }
         if self.check_rx.is_some() || self.transfer.is_some() {
             return;
         }
@@ -708,17 +726,14 @@ impl Updater {
             if !manual {
                 std::thread::sleep(Duration::from_secs(2));
             }
-            prune_previous();
+            if !cfg!(target_os = "macos") { prune_previous(); }
             let _ = tx.send(fetch_latest());
         });
     }
 
     /// Called from Settings. Returns true when a check was started.
     pub fn check_now(&mut self) -> bool {
-        if cfg!(target_os = "macos") {
-            self.check(true);
-            return false;
-        }
+        if cfg!(feature = "lab") { return false; }
         if self.check_rx.is_some() || self.transfer.is_some() {
             return false;
         }
@@ -820,7 +835,7 @@ impl Updater {
                 Some(result) => {
                     self.check_rx = None;
                     match result {
-                        Ok(Ok(Some(release))) => {
+                        Ok(Ok(CheckResult::Install(release))) => {
                             self.status = tf(
                                 "Update available: Rustify {version}",
                                 &[("version", &release.version)],
@@ -831,10 +846,25 @@ impl Updater {
                             self.failed = None;
                             self.ready = None;
                         }
-                        Ok(Ok(None)) => {
-                            self.status = tr("Rustify is up to date").into();
+                        Ok(Ok(CheckResult::NoRelease)) => {
+                            self.status = match i18n::current() {
+                                i18n::Language::Russian => "Релизов пока нет",
+                                i18n::Language::German => "Noch keine Veröffentlichungen",
+                                i18n::Language::Polish => "Brak wydań",
+                                i18n::Language::Spanish => "Aún no hay versiones publicadas",
+                                _ => "No releases published yet",
+                            }.into();
+                            if self.manual { ctx.toast(Some(Icon::Check), self.status.as_str()); }
+                        }
+                        Ok(Ok(CheckResult::Manual(version))) => {
+                            self.status = tf("Update available: Rustify {version}", &[("version", &version)])
+                                .replace("Rustify", "spotyrust");
+                            ctx.toast(Some(Icon::Download), self.status.as_str());
+                        }
+                        Ok(Ok(CheckResult::Current)) => {
+                            self.status = tr("Rustify is up to date").replace("Rustify", "spotyrust");
                             if self.manual {
-                                ctx.toast(Some(Icon::Check), tr("Rustify is up to date"));
+                                ctx.toast(Some(Icon::Check), self.status.as_str());
                             }
                         }
                         Ok(Err(_)) | Err(_) => {
@@ -1392,6 +1422,17 @@ mod tests {
         assert!(include_str!("../../../RELEASE_NOTES.md")
             .starts_with(&format!("# spotyrust {CURRENT_VERSION}")));
         assert!((1..=3).contains(&highlights().count()));
+    }
+
+    #[test]
+    fn mac_checks_only_offer_published_stable_versions_for_manual_install() {
+        assert!(matches!(mac_release("v3.2.1", "3.2.0"), Ok(CheckResult::Manual(v)) if v == "3.2.1"));
+        for tag in ["3.2.0", "v0.2.1"] {
+            assert!(matches!(mac_release(tag, "3.2.0"), Ok(CheckResult::Current)));
+        }
+        for tag in ["v3.3.0-beta", "preview", "v3.2.1.1"] {
+            assert!(mac_release(tag, "3.2.0").is_err());
+        }
     }
 
     #[test]

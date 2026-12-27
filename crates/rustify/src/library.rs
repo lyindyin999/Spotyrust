@@ -1302,6 +1302,11 @@ impl Desk {
         {
             self.updater.check_now();
         }
+        #[cfg(target_os = "macos")]
+        ui.hyperlink(
+            "spotyrust · GitHub Releases",
+            "https://github.com/lyindyin999/Spotyrust/releases",
+        );
         #[cfg(windows)]
         crate::setup::portable_action(ui, &mut self.setup_child);
         ui.hyperlink(
