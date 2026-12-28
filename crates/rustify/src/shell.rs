@@ -24,7 +24,7 @@ fn shelf_at(w: f32, room: f32) -> Option<f32> {
     (w > (RAIL + SHELF_MIN) * 0.5).then(|| w.clamp(SHELF_MIN, room.max(SHELF_MIN)))
 }
 
-const IDLE_SECONDS: f64 = 5.;
+const IDLE_SECONDS: f64 = 60.;
 
 fn deadline(last: Option<f64>, now: f64, enabled: bool, input: bool) -> (f64, f64) {
     let last = last.filter(|&t| enabled && !input && t <= now).unwrap_or(now);
@@ -38,45 +38,46 @@ pub(super) fn activity(ctx: &Context) -> bool {
         || !i.text.is_empty() || i.preedit.is_some() || i.scroll.x != 0. || i.scroll.y != 0.
 }
 
-// Keep the cover, transport and lyrics interactive. Allow the pointer
-// to cross the blank space between them before dismissing the overlay.
-fn leave_at(now: f64, since: Option<f64>, protected: bool, moved: bool) -> (Option<f64>, bool) {
-    if protected { return (None, false); }
-    let started = since.or_else(|| moved.then_some(now));
-    (started, started.is_some_and(|t| now - t >= 0.42))
+// Leave only on a deliberate background click. Hovering over the
+// background, crossing between controls and dragging the cover are safe.
+fn background_click(
+    released: bool, focused: bool, over_background: bool,
+    began_on_background: bool, distance: f32, active: bool,
+) -> bool {
+    released && focused && over_background && began_on_background
+        && distance <= 8. && !active
 }
 
 pub(super) fn wake(ctx: &mut Context, idle: bool) -> bool {
-    let key = Id::new("immersion-leave");
-    if !idle {
-        ctx.set(key, None::<f64>);
-        return activity(ctx);
-    }
+    if !idle { return activity(ctx); }
+    let i = &ctx.input;
+    if !i.keys.is_empty() || !i.text.is_empty() || i.back || i.forward { return true; }
+    if !i.released || !i.focused || ctx.any_active() { return false; }
     let pointer = ctx.input.pointer;
-    let protected = pointer.is_some_and(|p| {
-        ["idle-art", "idle-controls", "idle-words"].iter().any(|name| {
+    let origin = ctx.input.press_origin;
+    let screen = ctx.screen;
+    let mut is_background = |p: Vec2| {
+        screen.contains(p) && !["idle-art", "idle-controls", "idle-words"].iter().any(|name| {
             ctx.try_get::<Rect>(Id::new(*name)).is_some_and(|r| r.expand(18.).contains(p))
         })
-    }) || ctx.any_active();
+    };
+    let over = pointer.is_some_and(&mut is_background);
+    let began = is_background(origin);
     let i = &ctx.input;
-    let moved = i.delta.x != 0. || i.delta.y != 0.;
-    let cancel = !i.keys.is_empty() || !i.text.is_empty() || i.back || i.forward
-        || (!protected && (i.pressed || i.secondary_clicked || i.scroll.x != 0. || i.scroll.y != 0.));
-    let previous = ctx.get(key);
-    let (since, leave) = leave_at(ctx.time, previous, protected, moved);
-    ctx.set(key, since);
-    if since.is_some() && !leave { ctx.request_repaint_after(Duration::from_millis(32)); }
-    cancel || leave
+    let distance = pointer.map_or(f32::INFINITY, |p| (p - origin).length());
+    background_click(i.released, i.focused, over, began, distance, ctx.any_active())
 }
 
 #[test]
 fn cover_and_controls_keep_immersion_alive() {
-    assert_eq!(leave_at(0.,None,false,false),(None,false));
-    let exit = leave_at(1.,None,false,true);
-    assert_eq!(exit, (Some(1.),false));
-    assert_eq!(leave_at(1.3,exit.0,true,true),(None,false));
-    assert!(leave_at(1.5,exit.0,false,false).1);
-    assert_eq!(leave_at(8.,None,true,true),(None,false));
+    // Movement, press before release, clicks on content, and drags stay in immersion.
+    assert!(!background_click(false,true,true,true,0.,false));
+    assert!(!background_click(true,true,false,true,0.,false));
+    assert!(!background_click(true,true,true,false,0.,false));
+    assert!(!background_click(true,true,true,true,12.,false));
+    assert!(!background_click(true,true,true,true,0.,true));
+    assert!(!background_click(true,false,true,true,0.,false));
+    assert!(background_click(true,true,true,true,2.,false));
 }
 
 pub(super) fn immersion_due(ctx: &mut Context, enabled: bool, input: bool) -> bool {
@@ -95,12 +96,13 @@ pub(super) fn immersion_due(ctx: &mut Context, enabled: bool, input: bool) -> bo
 
 #[test]
 fn idle_timer_resets_on_activity_pause_and_modal_windows() {
-    assert_eq!(deadline(None, 42., true, false), (42., 5.));
-    assert_eq!(deadline(Some(42.), 47., true, false).1, 0.);
-    assert_eq!(deadline(Some(42.), 48., true, true).1, 5.);
-    assert_eq!(deadline(Some(42.), 60., false, false), (60., 5.));
-    assert_eq!(deadline(Some(60.), 62., true, false).1, 3.);
-    assert_eq!(deadline(Some(60.), 0., true, false).1, 5.);
+    assert_eq!(deadline(None, 42., true, false), (42., 60.));
+    assert_eq!(deadline(Some(42.), 101., true, false).1, 1.);
+    assert_eq!(deadline(Some(42.), 102., true, false).1, 0.);
+    assert_eq!(deadline(Some(42.), 103., true, true).1, 60.);
+    assert_eq!(deadline(Some(42.), 60., false, false), (60., 60.));
+    assert_eq!(deadline(Some(60.), 62., true, false).1, 58.);
+    assert_eq!(deadline(Some(60.), 0., true, false).1, 60.);
 }
 
 impl Desk {
@@ -380,6 +382,7 @@ impl Desk {
             // Dismiss without activating controls underneath the artwork.
             ctx.input.take_key(Key::Escape);
             ctx.input.pressed = false;
+            ctx.input.released = false;
             ctx.input.secondary_clicked = false;
             ctx.input.double_clicked = false;
         }

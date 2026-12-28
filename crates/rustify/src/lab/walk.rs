@@ -1347,7 +1347,12 @@ async fn immersion_walk() {
             frame.save(w.out.join(format!("{name}-{suffix}.png"))).unwrap();
         };
         host.step(&mut p,0.02,&[E::PointerMoved(vec2(5.,5.))]);
-        for _ in 0..11 { host.step(&mut p,0.51,&[]); }
+        host.step(&mut p, 30., &[]);
+        assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
+        host.step(&mut p, 0.02, &[E::PointerMoved(vec2(7., 7.))]);
+        host.step(&mut p, 59.8, &[]);
+        assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
+        host.step(&mut p, 0.3, &[]);
         for _ in 0..10 { host.step(&mut p,0.08,&[]); }
         save(&host,"player");
         assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
@@ -1365,8 +1370,16 @@ async fn immersion_walk() {
         for _ in 0..12 { host.step(&mut p,0.05,&[]); }
         save(&host,"words");
         assert!(host.ctx.get::<bool>(Id::new("idle-show-words")));
-        host.step(&mut p,0.02,&[E::PointerMoved(vec2(1.,1.))]);
-        host.step(&mut p,0.55,&[]);
+        // A pointer leaving the artwork must not close the player.
+        let art: Rect = host.ctx.get(Id::new("idle-art"));
+        host.step(&mut p, 0.02, &[E::PointerMoved(art.center()), E::PointerDown]);
+        host.step(&mut p, 0.02, &[E::PointerMoved(vec2(1.,1.))]);
+        host.step(&mut p, 0.02, &[E::PointerUp]);
+        host.step(&mut p, 1.0, &[]);
+        assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
+        host.step(&mut p, 0.02, &[E::PointerDown]);
+        assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
+        host.step(&mut p, 0.02, &[E::PointerUp]);
         assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
         assert!(previous == p.0.route);
         Arc::make_mut(&mut p.2).paused = true;
@@ -1376,10 +1389,13 @@ async fn immersion_walk() {
         assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
         p.0.v.expanded = true;
         p.0.v.stage.mode = 1;
-        host.step(&mut p, 4.9, &[]);
+        host.step(&mut p, 59.9, &[]);
         assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
         host.step(&mut p, 0.2, &[]);
         assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
         assert!(host.ctx.get::<bool>(Id::new("idle-show-words")));
+        host.step(&mut p, 0.02, &[E::Key(Key::Escape)]);
+        assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
+        assert!(p.0.v.expanded, "Escape should return to the expanded player");
     }
 }
