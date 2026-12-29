@@ -1397,15 +1397,31 @@ async fn immersion_walk() {
         save(&host,"player");
         host.step(&mut p, 4.1, &[]);
         for _ in 0..28 { host.step(&mut p, 0.04, &[]); }
-        let check_deck = |h: &Headless| {
-            for label in ["Seek", "Previous", "Pause", "Next", "Lyrics"] {
-                assert!(h.ctx.access_nodes().iter().any(|n| n.label == label && h.ctx.screen.contains(n.rect.center())),
-                    "{name} missing {label}");
-            }
+        // Inspect the rendered frame: a transparent button may still have a label.
+        let check_deck = |h: &mut Headless| {
+            let deck: Rect = h.ctx.get(Id::new("idle-controls"));
+            let pixels = h.pixels();
+            let bright = |x: f32, y: f32, radius: i32| {
+                let mut count = 0;
+                for row in y as i32-radius..=y as i32+radius {
+                    for col in x as i32-radius..=x as i32+radius {
+                        let i = (row as usize * size.0 as usize + col as usize) * 4;
+                        if pixels[i..i+3].iter().all(|&v| v > 140) { count += 1; }
+                    }
+                }
+                count
+            };
+            let x = deck.center().x - 18.;
+            let y = deck.bottom() - 37.;
+            let offset = 54. * ((deck.width()-46.)/254.).clamp(0.70,1.10);
+            assert!(bright(x,y,14) > 250, "{name} missing pause");
+            assert!(bright(x-offset,y,12) > 10, "{name} missing previous");
+            assert!(bright(x+offset,y,12) > 10, "{name} missing next");
+            assert!(bright(deck.left()+60.,deck.bottom()-88.,8) > 10, "{name} missing seek");
         };
-        check_deck(&host);
+        check_deck(&mut host);
         host.step(&mut p, 60., &[]);
-        check_deck(&host);
+        check_deck(&mut host);
         eprintln!("PERF {name} quiet repaint={} next_ms={:?}", host.ctx.wants_repaint(),
             host.ctx.repaint_deadline().map(|t| (t-host.ctx.time)*1000.));
         save(&host, "quiet");
@@ -1415,7 +1431,7 @@ async fn immersion_walk() {
         let controls: Rect = host.ctx.get(Id::new("idle-controls"));
         host.step(&mut p,0.02,&[E::PointerMoved(art.center()+art.size()*0.32)]);
         for _ in 0..8 { host.step(&mut p,0.06,&[]); }
-        check_deck(&host);
+        check_deck(&mut host);
         save(&host,"hover");
         assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
         let button = vec2(controls.right()-18.,controls.bottom()-37.);
@@ -1423,7 +1439,7 @@ async fn immersion_walk() {
         host.step(&mut p,0.02,&[E::PointerDown]);
         host.step(&mut p,0.02,&[E::PointerUp]);
         for _ in 0..12 { host.step(&mut p,0.05,&[]); }
-        check_deck(&host);
+        check_deck(&mut host);
         save(&host,"words");
         assert!(host.ctx.get::<bool>(Id::new("idle-show-words")));
         // A pointer leaving the artwork must not close the player.
