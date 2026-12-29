@@ -126,6 +126,9 @@ impl Desk {
                 self.v.stage.requested = step
             }
         }
+        if self.v.bar_old.is_some() && ctx.time - self.v.bar_since > 2. {
+            self.v.bar_old = None;
+        }
         if self.audio.now_playing.as_ref().map(|t| &t.uri)
             != next.now_playing.as_ref().map(|t| &t.uri)
         {
@@ -527,7 +530,8 @@ impl Desk {
     /// Temporary presentation only. The navigation stack, panes, scroll
     /// offsets and expanded player mode are untouched.
     pub(super) fn immersion(&mut self, ctx: &mut Context, screen: Rect, opacity: f32) {
-        let Some(song) = self.audio.now_playing.clone() else { return };
+        let audio = Arc::clone(&self.audio);
+        let Some(song) = audio.now_playing.as_ref() else { return };
         let words: bool = ctx.get(Id::new("idle-show-words"));
         let margin = (screen.width() * 0.045).clamp(16., 76.);
         let a = screen.shrink(margin.min(screen.height() * 0.06));
@@ -599,14 +603,15 @@ impl Desk {
                 else { sub(a,0.,y+deck+10.,w,(h-y-deck-10.).max(0.)) };
             ui.ctx.set(Id::new("idle-words"), if words { panel } else { art });
             if words && panel.height() > 60. {
-                self.verse(ui,panel,&song,self.audio.position_ms,w>=760.,false);
+                self.verse(ui,panel,song,self.audio.position_ms,w>=760.,false);
             }
         });
     }
 
     /// The big player: cover with its title and controls right beside it. Mode 1 adds the lyrics.
     pub fn stage(&mut self, ctx: &mut Context, area: Rect, t: f32) {
-        let playing = self.audio.now_playing.clone();
+        let audio = Arc::clone(&self.audio);
+        let playing = &audio.now_playing;
         let words = self.v.stage.mode == 1 && playing.is_some();
         region(ctx, "stage", area.translate(vec2(0., 12. * (1. - t))), |ui| {
             ui.opacity = t;
@@ -617,10 +622,10 @@ impl Desk {
                 self.v.expanded = false;
                 self.v.fullscreen = false
             }
-            let (label, uri) = (self.audio.context_label.clone(), self.audio.context_uri.clone());
+            let (label, uri) = (&audio.context_label, &audio.context_uri);
             if fade < 0.995 && !label.is_empty() && link_text_ex(ui, "from", sub(a, 48., 0., a.width() - 96., 40.), &self.source_line(), 14., Weight::Medium, MUTED).0 && !uri.is_empty() {
                 self.v.expanded = false;
-                self.open(ui.ctx, &uri)
+                self.open(ui.ctx, uri)
             }
             ui.opacity = t;
             let b = Rect { min: a.min + vec2(0., 52.), max: a.max - vec2(0., 12.) };
@@ -630,7 +635,7 @@ impl Desk {
                 // No room for both: the words take the place of the cover.
                 let deck = w.min(480.);
                 self.deck(ui, sub(b, (w - deck) * 0.5, h - DECK, deck, DECK));
-                if let Some(t) = &playing {
+                if let Some(t) = playing {
                     self.verse(ui, sub(b, 0., 0., w, h - DECK - 16.), t, self.audio.position_ms, false, false)
                 }
             } else if words || w < 560. {
@@ -639,7 +644,7 @@ impl Desk {
                 let top = (h - z - 24. - DECK) * 0.5 + 84. * fade;
                 self.stage_art(ui, sub(b, if words { 0. } else { (col - z) * 0.5 }, top, z, z));
                 self.deck(ui, sub(b, 0., top + z + 8., col, DECK));
-                if let (Some(t), true) = (&playing, words) {
+                if let (Some(t), true) = (playing, words) {
                     self.verse(ui, sub(b, col + gap, 0., w - col - gap, h), t, self.audio.position_ms, w >= 760., false)
                 }
             } else {
@@ -711,7 +716,8 @@ impl Desk {
     /// Title, artists, seek line, transport and tools, `DECK` high.
     fn deck(&mut self, ui: &mut Ui, a: Rect) {
         let w = a.width();
-        let song = self.audio.now_playing.clone();
+        let audio = Arc::clone(&self.audio);
+        let song = &audio.now_playing;
         let name = song.as_ref().map_or(tr("Nothing playing"), |t| {
             if t.title.is_empty() {
                 tr("Untitled")
@@ -731,7 +737,7 @@ impl Desk {
         // The title grows upwards, so everything under it stays put.
         ui.painter().text(vec2(a.left(), (a.top() + 72. - l.size.y).round()), &l, WHITE);
         let low = sub(a, 0., 76., w, 24.);
-        if let Some(t) = &song {
+        if let Some(t) = song {
             let about = sub(a, 0., 0., w, 100.);
             self.v.menu_target(ui.ctx, about, || Menu::track(t.clone(), None));
             let low = if t.explicit {

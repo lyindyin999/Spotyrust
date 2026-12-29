@@ -32,7 +32,14 @@ impl ScrollTrail {
         if self.lag == 0. && delta == 0. { return; }
         if self.lag == 0. { self.anchor = anchor; }
         // Critically damped return, integrated analytically at any refresh rate.
-        let rate = 29.;
+        // Dissipate stored motion on reversal instead of pulling against
+        // the next gesture. Scale by elapsed time, not by frame count.
+        if delta * self.lag < 0. {
+            let brake = (-36. * dt).exp();
+            self.velocity *= brake;
+            self.lag *= brake;
+        }
+        let rate = 32.;
         let decay = (-rate * dt).exp();
         let k = self.velocity + self.lag * rate;
         self.velocity = (self.velocity - k * rate * dt) * decay;
@@ -67,6 +74,26 @@ fn scrolling_trail_is_bounded_and_settles_without_per_row_state() {
     assert_eq!(trail.padding(), 0.);
     trail.step(0.65, 2000., 300.);
     assert_eq!(trail.padding(), 0.);
+}
+
+#[test]
+fn reverse_scroll_follows_new_direction_at_60_and_120_hz() {
+    for hz in [60, 120] {
+        let mut trail = ScrollTrail::default();
+        let mut offset = 0.;
+        let mut time = 0.;
+        trail.step(time, offset, 300.);
+        for (frames, speed) in [(hz/6, 750.), (hz/30, -750.), (hz/3, 0.)] {
+            for _ in 0..frames {
+                time += 1. / hz as f64;
+                offset += speed / hz as f32;
+                trail.step(time, offset, 300.);
+            }
+            if speed > 0. { assert!(trail.lag > 0.); }
+            if speed < 0. { assert!(trail.lag < 0.); }
+            if speed == 0. { assert_eq!(trail.padding(), 0.); }
+        }
+    }
 }
 
 /// Lines of a table get no longer than this on a very wide window.

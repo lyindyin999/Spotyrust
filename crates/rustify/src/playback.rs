@@ -360,19 +360,21 @@ impl Desk {
     }
     /// Cover of the current track. The next one turns up from behind the old one.
     pub fn now_cover(&mut self, ui: &mut Ui, a: Rect) {
-        let Some(t) = self.audio.now_playing.clone() else {
+        let audio = Arc::clone(&self.audio);
+        let Some(t) = audio.now_playing.as_ref() else {
             return self.cover(ui, a, &ImageSet::default(), false, Icon::Heart);
         };
         let x = self.track_change(ui);
-        let old = self.v.bar_old.clone().filter(|_| x < 0.5);
         if x >= 1. {
             return if t.narration.is_some() { dj::artwork(ui, a, &self.audio) } else { self.cover(ui, a, &t.art, false, Icon::Music) };
         }
+        let old = self.v.bar_old.as_ref().filter(|_| x < 0.5);
         let angle = std::f32::consts::PI * if old.is_some() { x } else { 1. - x };
         let side = if old.is_some() { -self.v.bar_sign } else { self.v.bar_sign };
         let mid = a.center() + vec2(side * a.width() * 0.10 * angle.sin(), 0.);
         let b = Rect::from_center_size(mid, vec2(a.width() * angle.cos().max(0.03), a.height() * (1. - 0.05 * angle.sin())));
-        self.cover_squashed(ui, b, &old.unwrap_or(t).art, false, Icon::Music, 1., angle.sin() * 0.4)
+        let art = old.map(|previous| previous.art.clone());
+        self.cover_squashed(ui, b, art.as_ref().unwrap_or(&t.art), false, Icon::Music, 1., angle.sin() * 0.4)
     }
     /// Title over artists for the current track. Without one it offers Liked Songs.
     fn track_line(&mut self, ui: &mut Ui, mut a: Rect, size: f32) {
@@ -380,7 +382,8 @@ impl Desk {
             return;
         }
         let rows = |a: Rect| (sub(a, 0., 0., a.width(), size * 1.5), sub(a, 0., size * 1.5, a.width(), size * 1.35));
-        let Some(t) = self.audio.now_playing.clone() else {
+        let audio = Arc::clone(&self.audio);
+        let Some(t) = audio.now_playing.as_ref() else {
             let (top, low) = rows(a);
             text(ui, top, tr("Nothing playing"), size, Weight::Semibold, WHITE);
             text(ui, low, tr("Press play for Liked Songs"), size * 0.87, Weight::Regular, MUTED);
@@ -399,7 +402,7 @@ impl Desk {
         let show_heart = a.width() >= 72. + GAP + HEART && !local_files::is_local_uri(&t.uri) && t.narration.is_none();
         if show_heart {
             // artist_links lays out each name and separator independently.
-            let title = ui.ctx.measure(name(&t), size, Weight::Semibold).x;
+            let title = ui.ctx.measure(name(t), size, Weight::Semibold).x;
             let artists = if t.artists.is_empty() {
                 ui.ctx.measure(i18n::label(&t.artist_names), by_size, Weight::Regular).x
             } else {
@@ -414,9 +417,9 @@ impl Desk {
         let (top, low) = rows(a);
         let x = self.track_change(ui);
         if x < 1. {
-            let (clip, base, old) = (ui.clip, ui.opacity, self.v.bar_old.clone());
+            let (clip, base, old) = (ui.clip, ui.opacity, self.v.bar_old.as_ref());
             ui.clip = clip.intersect(a);
-            for (song, dx, alpha) in [(old.as_ref(), -26. * x, 1. - x), (Some(&t), 26. * (1. - x), x)] {
+            for (song, dx, alpha) in [(old, -26. * x, 1. - x), (Some(t), 26. * (1. - x), x)] {
                 let Some(s) = song else { continue };
                 let by = vec2(dx * self.v.bar_sign, 0.);
                 ui.opacity = base * alpha;
@@ -431,13 +434,13 @@ impl Desk {
             }
             (ui.clip, ui.opacity) = (clip, base);
             if show_heart {
-                self.heart(ui, "like", heart, &t, 1.);
+                self.heart(ui, "like", heart, t, 1.);
             }
             return;
         }
         self.v.menu_target(ui.ctx, a, || Menu::track(t.clone(), None));
-        let (r, h) = hit(ui, "title", top, name(&t));
-        text(ui, top, name(&t), size, Weight::Semibold, WHITE.lerp(ACCENT, h));
+        let (r, h) = hit(ui, "title", top, name(t));
+        text(ui, top, name(t), size, Weight::Semibold, WHITE.lerp(ACCENT, h));
         if r.clicked() {
             self.expand_player()
         }
@@ -449,13 +452,13 @@ impl Desk {
         };
         let clip = ui.clip;
         ui.clip = clip.intersect(a);
-        let menu = self.artist_line(ui, ui.make_id("by"), low, &t, by_size);
+        let menu = self.artist_line(ui, ui.make_id("by"), low, t, by_size);
         ui.clip = clip;
         if show_heart {
-            self.heart(ui, "like", heart, &t, 1.);
+            self.heart(ui, "like", heart, t, 1.);
         }
         if r.secondary_clicked && !menu {
-            self.popup(ui.ctx, Menu::track(t, None))
+            self.popup(ui.ctx, Menu::track(t.clone(), None))
         }
     }
     /// Shuffle, previous, play, next, repeat around `mid`. `k` scales the buttons.

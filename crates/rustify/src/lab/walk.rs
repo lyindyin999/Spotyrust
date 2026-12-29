@@ -1316,8 +1316,7 @@ async fn immersion_walk() {
     struct Preview(Desk, ImageId, Arc<PlayerState>);
     impl App for Preview {
         fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
-            self.0.tick(ctx);
-            self.0.audio = self.2.clone();
+            self.0.tick_with_snapshot(ctx, Some(Arc::clone(&self.2)));
             assert!(!self.0.updater.visible(), "unexpected update in offline mode");
             self.0.shell(ctx,self.1);
         }

@@ -1,4 +1,29 @@
 use super::*;
+// Only the thin progress indicator changes when the immersion deck is hidden.
+// Input, busy work and animations can still schedule an earlier frame.
+fn playback_poll_ms(ctx: &mut Context, remaining_ms: u64) -> u64 {
+    let quiet = ctx.get::<bool>(Id::new("stage-idle"))
+        && !ctx.get::<bool>(Id::new("idle-show-words"))
+        && ctx.try_get::<f32>(Id::new("idle-controls-alpha")).is_some_and(|x| x <= 0.001)
+        && !shell::activity(ctx);
+    if quiet && remaining_ms > 1000 { 250 } else { 125 }
+}
+
+#[test]
+fn quiet_poll_keeps_lyrics_controls_and_track_ends_responsive() {
+    let mut ctx = Context::new();
+    assert_eq!(playback_poll_ms(&mut ctx, 8000), 125);
+    ctx.set(Id::new("stage-idle"), true);
+    ctx.set(Id::new("idle-controls-alpha"), 0f32);
+    assert_eq!(playback_poll_ms(&mut ctx, 8000), 250);
+    assert_eq!(playback_poll_ms(&mut ctx, 500), 125);
+    ctx.set(Id::new("idle-show-words"), true);
+    assert_eq!(playback_poll_ms(&mut ctx, 8000), 125);
+    ctx.set(Id::new("idle-show-words"), false);
+    ctx.input.delta = vec2(1., 0.);
+    assert_eq!(playback_poll_ms(&mut ctx, 8000), 125);
+}
+
 fn extras_path() -> PathBuf {
     user_data::data_dir().join("interface.json")
 }
@@ -1583,6 +1608,12 @@ impl Desk {
         }
     }
     pub fn tick(&mut self, ctx: &mut Context) {
+        self.tick_with_snapshot(ctx, None);
+    }
+
+    // Offline rendering must supply its snapshot before track transitions
+    // and polling decisions, otherwise every frame looks like a track skip.
+    pub(super) fn tick_with_snapshot(&mut self, ctx: &mut Context, preview: Option<Arc<PlayerState>>) {
         #[cfg(windows)]
         setup::handoff(ctx, &mut self.setup_child);
         if self.v.loading_since.is_none() && self.loading.contains_key(&self.route) {
@@ -1616,6 +1647,7 @@ impl Desk {
         } else {
             local.clone()
         };
+        let display = preview.unwrap_or(display);
         self.track_transition(ctx, &display);
         self.audio = display;
         self.touch_library();
@@ -1989,7 +2021,7 @@ impl Desk {
         } else if busy {
             35
         } else if self.audio.is_playing() {
-            125
+            playback_poll_ms(ctx, self.audio.duration_ms.saturating_sub(self.audio.position_ms))
         } else {
             420
         };

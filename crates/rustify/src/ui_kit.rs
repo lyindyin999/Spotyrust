@@ -987,7 +987,7 @@ fn url_hash(url: &str) -> u64 {
 }
 /// Every address a picture may be loaded under.
 fn urls(art: &ImageSet) -> impl Iterator<Item = Cow<'_, str>> {
-    art.sources.iter().map(|s| Cow::Borrowed(s.url.as_str())).chain(art.best_url().map(Cow::Owned))
+    art.sources.iter().map(|s| Cow::Borrowed(s.url.as_str())).chain(std::iter::once_with(move || art.best_url().map(Cow::Owned)).flatten())
 }
 // The bundled theme uses opaque fallback colors. Once playback artwork
 // is available those colors should sit underneath it, not hide it.
