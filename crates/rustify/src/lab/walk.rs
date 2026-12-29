@@ -1323,7 +1323,29 @@ async fn immersion_walk() {
         }
     }
     for (name, size, long) in [("wide", NORMAL, false), ("compact", SMALL, true)] {
-        let w = Walk::new(size).await;
+        let mut w = Walk::new(size).await;
+        if long {
+            for page in [Route::home(), Route::item(BAD_HUGE)] {
+                w.go(page).await;
+                w.at(vec2(525., 295.));
+                w.frames(3);
+                w.events(&[E::Scroll(vec2(0., -330.))]);
+                let mut peak = 0.0_f32;
+                for _ in 0..10 {
+                    w.frames(1);
+                    peak = peak.max(w.host.ctx.get::<f32>(Id::new("lab-trail")));
+                }
+                assert!(peak > 0. && peak <= 24., "unexpected scroll response {peak} on {:?}", w.app.0.route);
+                w.frames(45);
+                assert_eq!(w.host.ctx.get::<f32>(Id::new("lab-trail")), 0.);
+                w.desk().extra.reduce = true;
+                w.events(&[E::Scroll(vec2(0., 180.))]);
+                w.frames(4);
+                assert_eq!(w.host.ctx.get::<f32>(Id::new("lab-trail")), 0.);
+                w.desk().extra.reduce = false;
+            }
+            w.go(Route::home()).await;
+        }
         let mut host = w.host;
         let mut track = fixture::all_tracks().into_iter()
             .find(|t| t.uri.ends_with("water1")).unwrap();

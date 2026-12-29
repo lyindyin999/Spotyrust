@@ -561,7 +561,7 @@ impl Extras {
 pub type Pages = HashMap<Route, Arc<Page>>;
 #[derive(Default)]
 pub struct View {
-    pub page_lag: f32,
+    pub page_lag: crate::pages::ScrollTrail,
     pub eq: equalizer::Editor,
     pub plan: String,
     pub market: String,

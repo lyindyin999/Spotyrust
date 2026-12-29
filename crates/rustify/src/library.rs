@@ -700,14 +700,17 @@ impl Desk {
         let n = list.limit.min(len);
         let area = row(ui, h * n as f32);
         // Only rows in view are laid out, so three thousand cost the same as twenty.
-        let pad = self.v.page_lag.abs();
+        let pad = self.v.page_lag.padding();
         let first = ((ui.clip.top() - pad - area.top()) / h).floor().max(0.) as usize;
         let last = (((ui.clip.bottom() + pad - area.top()) / h).ceil().max(0.) as usize).min(n);
         for i in first..last {
             let src = list.order.map_or(i, |o| o.get(i).copied().unwrap_or(i));
             let Some(t) = ts.get(src) else { continue };
             let b = sub(area, 0., h * i as f32, w, h - 2.);
-            let b = b.translate(pages::trailing_offset(self.v.page_lag, ui.clip, b.center().y));
+            let shift = self.v.page_lag.shift(ui.clip, b.center().y);
+            let next = self.v.page_lag.shift(ui.clip, b.center().y + h);
+            let mut b = b.translate(shift);
+            b.max.y -= (shift.y - next.y - 2.).max(0.);
             let mid = |x: f32, w: f32| sub(b, x, 0., w, b.height());
             let id = ui.make_id(("row", list.limit, i, &t.uri));
             let source = || list.own.and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));
