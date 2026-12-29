@@ -506,6 +506,13 @@ impl Desk {
             self.connect_transfer(ui.ctx, &from, &to, paused);
         }
     }
+    pub(super) fn toggle_idle_words(&mut self, ctx: &mut Context) {
+        let next = !ctx.get::<bool>(Id::new("idle-show-words"));
+        ctx.set(Id::new("idle-show-words"), next);
+        if self.v.expanded { self.show_mode(usize::from(next)); }
+        ctx.request_repaint();
+    }
+
     /// Temporary presentation only. The navigation stack, panes, scroll
     /// offsets and expanded player mode are untouched.
     pub(super) fn immersion(&mut self, ctx: &mut Context, screen: Rect, opacity: f32) {
@@ -533,7 +540,7 @@ impl Desk {
             let title = clamp(ui, name, title_size, Weight::Bold, width, lines);
             let by = clamp(ui,&song.artist_names,by_size,Weight::Medium,width,1);
             let meta = title.size.y + by.size.y + 8.;
-            let deck = meta + 112.;
+            let deck = meta + 150.;
             let (art, x, y) = if wide && !words {
                 let z = column.min(h);
                 (sub(a,(column-z)*0.5,(h-z)*0.5,z,z),column+gap,(h-deck)*0.5)
@@ -549,19 +556,18 @@ impl Desk {
             self.stage_art(ui,art);
             ui.painter().text(a.min+vec2(x,y),&title,WHITE);
             ui.painter().text(a.min+vec2(x,y+title.size.y+8.),&by,Color::white(0.78));
-            let controls = sub(a,x,y+meta+8.,width,98.);
+            let controls = sub(a,x,y+meta+8.,width,142.);
             ui.ctx.set(Id::new("idle-controls"), sub(a,x,y,width,deck));
             if song.narration.is_none() {
                 self.progress(ui, sub(controls,0.,0.,width,32.));
             }
-            let scale = ((width - 46.) / 254.).clamp(0.70,1.10);
-            let mid = vec2(controls.center().x - 18.,controls.top()+67.);
+            let scale = (width / 254.).clamp(0.70,1.10);
+            let mid = vec2(controls.center().x,controls.top()+67.);
             self.transport(ui,mid,scale);
-            if icon(ui,"idle-lyrics",sub(controls,width-36.,49.,36.,36.),
+            self.volume(ui, sub(controls,0.,103.,(width * 0.46).min(186.),34.));
+            if icon(ui,"idle-lyrics",sub(controls,width-36.,102.,36.,36.),
                 Icon::Lyrics,tr("Lyrics"),words) {
-                ui.ctx.set(Id::new("idle-show-words"),!words);
-                if self.v.expanded { self.show_mode(usize::from(!words)); }
-                ui.ctx.request_repaint();
+                self.toggle_idle_words(ui.ctx);
             }
             let panel = if wide { sub(a,column+gap,0.,w-column-gap,h) }
                 else { sub(a,0.,y+deck+10.,w,(h-y-deck-10.).max(0.)) };

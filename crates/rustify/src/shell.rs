@@ -62,7 +62,16 @@ fn background_click(
 pub(super) fn wake(ctx: &mut Context, idle: bool) -> bool {
     if !idle { return activity(ctx); }
     let i = &ctx.input;
-    if !i.keys.is_empty() || !i.text.is_empty() || i.back || i.forward { return true; }
+    // Playback shortcuts are handled by keys() below. A printable key can
+    // also generate a Text event in the same frame.
+    let leaving = i.keys.iter().any(|&(key, m)| !match key {
+        Key::Space | Key::F11 => true,
+        Key::Left | Key::Right => m.command || (m.shift && !m.alt),
+        Key::Up | Key::Down | Key::Char('s' | 'r') => m.command,
+        Key::Char('l' | 'm') => !m.command && !m.alt,
+        _ => false,
+    });
+    if leaving || i.back || i.forward { return true; }
     if !i.released || !i.focused || ctx.any_active() { return false; }
     let pointer = ctx.input.pointer;
     let origin = ctx.input.press_origin;
@@ -80,6 +89,27 @@ pub(super) fn wake(ctx: &mut Context, idle: bool) -> bool {
 }
 
 #[test]
+fn playback_keys_do_not_dismiss_immersion() {
+    use rust_glass::input::Modifiers;
+    let mut ctx = Context::new();
+    for (key, command, shift) in [
+        (Key::Space,false,false), (Key::Char('l'),false,false),
+        (Key::Char('m'),false,false), (Key::Right,false,true),
+        (Key::Left,true,false), (Key::Up,true,false), (Key::Down,true,false),
+        (Key::Char('r'),true,false), (Key::Char('s'),true,false),
+    ] {
+        ctx.input.keys = vec![(key, Modifiers { command, shift, ..Default::default() })];
+        ctx.input.text = " ".into();
+        assert!(!wake(&mut ctx,true), "{key:?}");
+        assert!(wake(&mut ctx,false));
+    }
+    for key in [Key::Escape, Key::Char('q')] {
+        ctx.input.keys = vec![(key, Default::default())];
+        assert!(wake(&mut ctx,true));
+    }
+}
+
+#[test]
 fn cover_and_controls_keep_immersion_alive() {
     // Movement, press before release, clicks on content, and drags stay in immersion.
     assert!(!background_click(false,true,true,true,0.,false));
@@ -94,6 +124,9 @@ fn cover_and_controls_keep_immersion_alive() {
 pub(super) fn immersion_due(ctx: &mut Context, enabled: bool, input: bool, delay: f64) -> bool {
     let snooze = Id::new("immersion-snooze");
     let was_idle: bool = ctx.get(Id::new("stage-idle"));
+    // Time spent in another app never counts towards automatic entry.
+    // Keep an already open player in place through a focus change.
+    let enabled = enabled && (was_idle || ctx.input.focused);
     if was_idle && input { ctx.set(snooze, ctx.time + SNOOZE); }
     let until: f64 = ctx.get(snooze);
     let id = Id::new("stage-last-input");
@@ -287,7 +320,9 @@ impl Desk {
             keys.len() != count
         };
         if plain(ctx, Key::Char('l')) {
-            if self.v.expanded {
+            if ctx.get::<bool>(Id::new("stage-idle")) {
+                self.toggle_idle_words(ctx);
+            } else if self.v.expanded {
                 self.show_mode(if self.v.stage.mode == 1 { 0 } else { 1 })
             } else {
                 self.flip(Pane::Lyrics)

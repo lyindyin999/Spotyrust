@@ -1388,6 +1388,10 @@ async fn immersion_walk() {
         };
         host.step(&mut p,0.02,&[E::PointerMoved(vec2(5.,5.))]);
         host.step(&mut p, 30., &[]);
+        host.step(&mut p, 0.02, &[E::Focus(false)]);
+        host.step(&mut p, 300., &[]);
+        assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
+        host.step(&mut p, 0.02, &[E::Focus(true)]);
         assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
         host.step(&mut p, 0.02, &[E::PointerMoved(vec2(7., 7.))]);
         host.step(&mut p, 119.8, &[]);
@@ -1411,13 +1415,13 @@ async fn immersion_walk() {
                 }
                 count
             };
-            let x = deck.center().x - 18.;
-            let y = deck.bottom() - 37.;
-            let offset = 54. * ((deck.width()-46.)/254.).clamp(0.70,1.10);
+            let x = deck.center().x;
+            let y = deck.bottom() - 75.;
+            let offset = 54. * (deck.width()/254.).clamp(0.70,1.10);
             assert!(bright(x,y,14) > 250, "{name} missing pause");
             assert!(bright(x-offset,y,12) > 10, "{name} missing previous");
             assert!(bright(x+offset,y,12) > 10, "{name} missing next");
-            assert!(bright(deck.left()+60.,deck.bottom()-88.,8) > 10, "{name} missing seek");
+            assert!(bright(deck.left()+60.,deck.bottom()-126.,8) > 10, "{name} missing seek");
         };
         check_deck(&mut host);
         host.step(&mut p, 60., &[]);
@@ -1434,7 +1438,14 @@ async fn immersion_walk() {
         check_deck(&mut host);
         save(&host,"hover");
         assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
-        let button = vec2(controls.right()-18.,controls.bottom()-37.);
+        let volume = vec2(controls.left()+74.,controls.bottom()-22.);
+        host.step(&mut p,0.02,&[E::PointerMoved(volume)]);
+        host.step(&mut p,0.02,&[E::PointerDown]);
+        assert!(host.ctx.any_active(), "volume slider should capture the press");
+        host.step(&mut p,0.02,&[E::PointerMoved(volume+vec2(18.,0.))]);
+        host.step(&mut p,0.02,&[E::PointerUp]);
+        assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
+        let button = vec2(controls.right()-18.,controls.bottom()-22.);
         host.step(&mut p,0.04,&[E::PointerMoved(button)]);
         host.step(&mut p,0.02,&[E::PointerDown]);
         host.step(&mut p,0.02,&[E::PointerUp]);
@@ -1442,6 +1453,14 @@ async fn immersion_walk() {
         check_deck(&mut host);
         save(&host,"words");
         assert!(host.ctx.get::<bool>(Id::new("idle-show-words")));
+        for expected in [false, true] {
+            host.step(&mut p, 0.02, &[E::Key(Key::Char('l')), E::Text("l".into())]);
+            assert_eq!(host.ctx.get::<bool>(Id::new("idle-show-words")), expected);
+            assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
+        }
+        host.step(&mut p, 0.02, &[E::Focus(false)]);
+        host.step(&mut p, 0.02, &[E::Focus(true)]);
+        assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
         // A pointer leaving the artwork must not close the player.
         let art: Rect = host.ctx.get(Id::new("idle-art"));
         host.step(&mut p, 0.02, &[E::PointerMoved(art.center()), E::PointerDown]);
