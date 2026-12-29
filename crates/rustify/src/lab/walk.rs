@@ -1336,7 +1336,26 @@ async fn immersion_walk() {
                     peak = peak.max(w.host.ctx.get::<f32>(Id::new("lab-trail")));
                 }
                 assert!(peak > 0. && peak <= 24., "unexpected scroll response {peak} on {:?}", w.app.0.route);
-                w.frames(45);
+                let mut samples = Vec::new();
+                for cycle in 0..4 {
+                    let dy = if cycle % 2 == 0 { 180. } else { -180. };
+                    w.events(&[E::Scroll(vec2(0., dy))]);
+                    for _ in 0..12 {
+                        w.frames(1);
+                        samples.push(w.host.info.ui_ms);
+                    }
+                }
+                samples.sort_by(f32::total_cmp);
+                let mut trail_frames = 0;
+                for _ in 0..60 {
+                    w.frames(1);
+                    if w.host.ctx.get::<f32>(Id::new("lab-trail")) > 0. { trail_frames += 1; }
+                }
+                let rss = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+                eprintln!("PERF {:?} ui_ms median={:.3} p95={:.3} trailing_frames={} repaint={} {}",
+                    w.app.0.route, samples[24], samples[45], trail_frames, w.host.ctx.wants_repaint(),
+                    rss.lines().find(|line| line.starts_with("VmRSS:")).unwrap_or(""));
+
                 assert_eq!(w.host.ctx.get::<f32>(Id::new("lab-trail")), 0.);
                 w.desk().extra.reduce = true;
                 w.events(&[E::Scroll(vec2(0., 180.))]);
@@ -1380,6 +1399,8 @@ async fn immersion_walk() {
         host.step(&mut p, 4.1, &[]);
         for _ in 0..28 { host.step(&mut p, 0.04, &[]); }
         assert!(host.ctx.get::<f32>(Id::new("idle-controls-alpha")) < 0.01);
+        eprintln!("PERF {name} quiet repaint={} next_ms={:?}", host.ctx.wants_repaint(),
+            host.ctx.repaint_deadline().map(|t| (t-host.ctx.time)*1000.));
         save(&host, "quiet");
         assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
         assert!(!host.ctx.get::<bool>(Id::new("idle-show-words")));
