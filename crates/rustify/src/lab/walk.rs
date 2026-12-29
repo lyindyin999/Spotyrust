@@ -1350,17 +1350,22 @@ async fn immersion_walk() {
         host.step(&mut p, 30., &[]);
         assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
         host.step(&mut p, 0.02, &[E::PointerMoved(vec2(7., 7.))]);
-        host.step(&mut p, 59.8, &[]);
+        host.step(&mut p, 119.8, &[]);
         assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
         host.step(&mut p, 0.3, &[]);
         for _ in 0..10 { host.step(&mut p,0.08,&[]); }
         save(&host,"player");
+        host.step(&mut p, 4.1, &[]);
+        for _ in 0..28 { host.step(&mut p, 0.04, &[]); }
+        assert!(host.ctx.get::<f32>(Id::new("idle-controls-alpha")) < 0.01);
+        save(&host, "quiet");
         assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
         assert!(!host.ctx.get::<bool>(Id::new("idle-show-words")));
         let art: Rect = host.ctx.get(Id::new("idle-art"));
         let controls: Rect = host.ctx.get(Id::new("idle-controls"));
         host.step(&mut p,0.02,&[E::PointerMoved(art.center()+art.size()*0.32)]);
         for _ in 0..8 { host.step(&mut p,0.06,&[]); }
+        assert!(host.ctx.get::<f32>(Id::new("idle-controls-alpha")) > 0.95);
         save(&host,"hover");
         assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
         let button = vec2(controls.right()-18.,controls.bottom()-37.);
@@ -1389,7 +1394,9 @@ async fn immersion_walk() {
         assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
         p.0.v.expanded = true;
         p.0.v.stage.mode = 1;
-        host.step(&mut p, 59.9, &[]);
+        host.step(&mut p, 30.1, &[]);
+        assert!(!host.ctx.get::<bool>(Id::new("stage-idle")), "manual exit snoozes the expanded player");
+        host.step(&mut p, 809.8, &[]);
         assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
         host.step(&mut p, 0.2, &[]);
         assert!(host.ctx.get::<bool>(Id::new("stage-idle")));

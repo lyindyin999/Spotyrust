@@ -24,11 +24,22 @@ fn shelf_at(w: f32, room: f32) -> Option<f32> {
     (w > (RAIL + SHELF_MIN) * 0.5).then(|| w.clamp(SHELF_MIN, room.max(SHELF_MIN)))
 }
 
-const IDLE_SECONDS: f64 = 60.;
+const SNOOZE: f64 = 15. * 60.;
 
-fn deadline(last: Option<f64>, now: f64, enabled: bool, input: bool) -> (f64, f64) {
+fn idle_delay(route: &Route, expanded: bool, searching: bool) -> Option<f64> {
+    if expanded { return Some(30.); }
+    if searching { return None; }
+    match route {
+        Route::Search(_) | Route::Settings => None,
+        Route::Home(_) => Some(120.),
+        Route::Item(uri, _) if uri.starts_with("spotify:playlist:") || uri == LIKED => Some(300.),
+        _ => Some(60.),
+    }
+}
+
+fn deadline(last: Option<f64>, now: f64, enabled: bool, input: bool, delay: f64, until: f64) -> (f64, f64) {
     let last = last.filter(|&t| enabled && !input && t <= now).unwrap_or(now);
-    (last, (IDLE_SECONDS - (now - last)).max(0.))
+    (last, ((last + delay).max(until) - now).max(0.))
 }
 
 pub(super) fn activity(ctx: &Context) -> bool {
@@ -80,29 +91,39 @@ fn cover_and_controls_keep_immersion_alive() {
     assert!(background_click(true,true,true,true,2.,false));
 }
 
-pub(super) fn immersion_due(ctx: &mut Context, enabled: bool, input: bool) -> bool {
+pub(super) fn immersion_due(ctx: &mut Context, enabled: bool, input: bool, delay: f64) -> bool {
+    let snooze = Id::new("immersion-snooze");
+    let was_idle: bool = ctx.get(Id::new("stage-idle"));
+    if was_idle && input { ctx.set(snooze, ctx.time + SNOOZE); }
+    let until: f64 = ctx.get(snooze);
     let id = Id::new("stage-last-input");
     // A paused window can sleep for minutes between frames. Arm the timer
     // on the first eligible frame so time asleep never counts as playback.
-    let (last, remaining) = deadline(ctx.get::<Option<f64>>(id), ctx.time, enabled, input);
+    let (last, remaining) = deadline(ctx.get::<Option<f64>>(id), ctx.time, enabled, input, delay, until);
     ctx.set(id, enabled.then_some(last));
-    if enabled && remaining > 0. {
+    if enabled && (!was_idle || input) && remaining > 0. {
         ctx.request_repaint_after(Duration::from_secs_f64(remaining));
     }
-    let idle = enabled && remaining == 0.;
+    let idle = enabled && !input && (was_idle || remaining == 0.);
     ctx.set(Id::new("stage-idle"), idle);
     idle
 }
 
 #[test]
 fn idle_timer_resets_on_activity_pause_and_modal_windows() {
-    assert_eq!(deadline(None, 42., true, false), (42., 60.));
-    assert_eq!(deadline(Some(42.), 101., true, false).1, 1.);
-    assert_eq!(deadline(Some(42.), 102., true, false).1, 0.);
-    assert_eq!(deadline(Some(42.), 103., true, true).1, 60.);
-    assert_eq!(deadline(Some(42.), 60., false, false), (60., 60.));
-    assert_eq!(deadline(Some(60.), 62., true, false).1, 58.);
-    assert_eq!(deadline(Some(60.), 0., true, false).1, 60.);
+    assert_eq!(idle_delay(&Route::home(), false, false), Some(120.));
+    assert_eq!(idle_delay(&Route::item("spotify:playlist:test"), false, false), Some(300.));
+    assert_eq!(idle_delay(&Route::Settings, false, false), None);
+    assert_eq!(idle_delay(&Route::Search(String::new()), false, false), None);
+    assert_eq!(idle_delay(&Route::home(), false, true), None);
+    assert_eq!(idle_delay(&Route::home(), true, false), Some(30.));
+    assert_eq!(deadline(None, 42., true, false, 120., 0.), (42.,120.));
+    assert_eq!(deadline(Some(42.), 162., true, false, 120., 0.).1, 0.);
+    assert_eq!(deadline(Some(42.), 162., true, true, 120., 0.).1, 120.);
+    assert_eq!(deadline(Some(42.), 162., false, false, 120., 0.), (162.,120.));
+    assert_eq!(deadline(Some(42.), 941., true, false, 30., 942.).1, 1.);
+    assert_eq!(deadline(Some(42.), 942., true, false, 30., 942.).1, 0.);
+    assert_eq!(deadline(Some(941.), 942., true, false, 30., 942.).1, 29.);
 }
 
 impl Desk {
@@ -391,7 +412,8 @@ impl Desk {
             && self.audio.now_playing.is_some() && !editing && !show_news && (was_idle || !ctx.any_active())
             && self.v.menu.is_none() && self.v.artist_modal.is_none()
             && self.v.credits.is_none() && !self.dj.open && !self.updater.visible();
-        let idle = immersion_due(ctx, eligible, input);
+        let delay = idle_delay(&self.route, self.v.expanded, self.v.searching);
+        let idle = immersion_due(ctx, eligible && delay.is_some(), input, delay.unwrap_or(60.));
         ctx.set(Id::new("stage-fade"), 0f32);
         let screen = ctx.screen;
         self.backdrop(ctx, g);

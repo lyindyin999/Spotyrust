@@ -6,6 +6,50 @@ use menus::Menu;
 use rust_glass::widgets::scroll::{restore_scroll_offset, scroll_offset, scroll_position, scroll_to};
 use std::hash::Hash;
 
+/// One trailing displacement per page, independent of the number of rows.
+/// Use actual movement so a wheel at the end of a list cannot shake it.
+#[derive(Clone, Copy, Default)]
+struct ScrollTrail {
+    sample: Option<(f64, f32)>,
+    lag: f32,
+}
+impl ScrollTrail {
+    fn step(&mut self, time: f64, offset: f32) -> f32 {
+        let prev = self.sample.replace((time, offset));
+        let Some((then, old)) = prev else { return 0.; };
+        let dt = (time - then) as f32;
+        let delta = offset - old;
+        if !(0.0..=0.15).contains(&dt) || delta.abs() > 160. {
+            self.lag = 0.;
+        } else {
+            self.lag = (self.lag * (-dt * 16.).exp() + delta * 0.19).clamp(-14., 14.);
+            if self.lag.abs() < 0.08 { self.lag = 0.; }
+        }
+        self.lag
+    }
+}
+
+pub(super) fn trailing_offset(lag: f32, clip: Rect, y: f32) -> Vec2 {
+    let fraction = ((y - clip.top()) / clip.height().max(1.)).clamp(0., 1.);
+    let weight = if lag > 0. { fraction } else { 1. - fraction };
+    vec2(0., lag * weight)
+}
+
+#[test]
+fn scrolling_trail_is_bounded_and_settles_without_per_row_state() {
+    let mut trail = ScrollTrail::default();
+    assert_eq!(trail.step(0., 200.), 0.);
+    assert_eq!(trail.step(0.016, 300.), 14.);
+    assert!(trail.step(0.032, 200.) < 0.);
+    for n in 3..40 { trail.step(n as f64 * 0.016, 200.); }
+    assert_eq!(trail.lag, 0.);
+    assert_eq!(trail.step(0.65, 2000.), 0.);
+    let clip = rect(0., 0., 500., 600.);
+    for lag in [-14., 14.] {
+        assert!(trailing_offset(lag, clip, 100.).y <= trailing_offset(lag, clip, 500.).y);
+    }
+}
+
 /// Lines of a table get no longer than this on a very wide window.
 const PAGE: f32 = 2200.;
 /// Settings and other pages of text and switches.
@@ -283,6 +327,9 @@ impl Desk {
                 }
                 self.v.search_list = None;
             }
+            let trail_id = ui.make_id("page-scroll-trail");
+            let animate = !self.extra.reduce && !ui.ctx.theme.reduce_motion && !self.v.rendering_old
+                && (matches!(route, Route::Home(_)) || matches!(p, Some(Page::List(_))));
             ScrollArea::new()
                 .id("page")
                 .height(ui.available_height())
@@ -290,7 +337,18 @@ impl Desk {
                 .insets(top_inset, insets.1)
                 .show(ui, |ui| {
                     ui.spacing = 10.;
-                    self.page(ui, route, p)
+                    let lag = if animate {
+                        let mut trail: ScrollTrail = ui.ctx.get(trail_id);
+                        let offset = view_top - ui.max_rect.top();
+                        let lag = trail.step(ui.ctx.time, offset);
+                        ui.ctx.set(trail_id, trail);
+                        if lag != 0. { ui.ctx.request_repaint(); }
+                        lag
+                    } else { 0. };
+                    let prior = self.v.page_lag;
+                    self.v.page_lag = lag;
+                    self.page(ui, route, p);
+                    self.v.page_lag = prior;
                 });
             position = scroll_position(ui, "page").y;
             if search && p.is_some() && !self.v.rendering_old {
@@ -851,6 +909,7 @@ impl Desk {
         let n = first.cards.len();
         let n = if n > cols { n - n % cols } else { n };
         for (i, b) in cells(ui, n, cols, vec2(12., 8.), ENTRY) {
+            let b = b.translate(trailing_offset(self.v.page_lag, ui.clip, b.center().y));
             let c = &first.cards[i];
             self.entry(ui, i, b, c, self.audio.is_context_active(&c.uri))
         }
@@ -1333,6 +1392,8 @@ impl Desk {
         let gap = 18.;
         let head = row(ui, 34.);
         let a = row(ui, w + 50.);
+        let shift = trailing_offset(self.v.page_lag, ui.clip, head.center().y);
+        let (head, a) = (head.translate(shift), a.translate(shift));
         if !head.union(a).intersects(&ui.clip) {
             return false;
         }

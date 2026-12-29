@@ -16,6 +16,27 @@ pub(crate) fn phase(time: f64, start: f64, duration: f64) -> f32 {
     let x = ((time - start) / duration).clamp(0., 1.) as f32;
     1. - (1. - x).powi(3) * (1. + 3. * x)
 }
+// Schedule a single wakeup while the controls are at rest.
+fn controls_alpha(ctx: &mut Context, reduce: bool) -> f32 {
+    let entered: f64 = ctx.get(Id::new("idle-enter"));
+    let key = Id::new("idle-controls-time");
+    let last = ctx.get::<f64>(key).max(entered);
+    let last = if shell::activity(ctx) || ctx.any_active() { ctx.time } else { last };
+    ctx.set(key, last);
+    let remaining = 4. - (ctx.time - last);
+    if remaining > 0. {
+        ctx.request_repaint_after(Duration::from_secs_f64(remaining));
+    }
+    let show = remaining > 0.;
+    let alpha = if reduce || ctx.theme.reduce_motion {
+        if show { 1. } else { 0. }
+    } else {
+        ctx.animate_bool(Id::new("idle-controls-visible"), show, Tuning::new(if show { 0.16 } else { 0.36 }, 1.)).clamp(0., 1.)
+    };
+    ctx.set(Id::new("idle-controls-alpha"), alpha);
+    alpha
+}
+
 /// Motion is relative to the artwork, so its edges have the same depth
 /// regardless of window size. A held pointer increases the response.
 pub(super) fn cover_tilt(ui: &mut Ui, a: Rect, reduce: bool) -> Vec2 {
@@ -27,7 +48,7 @@ pub(super) fn cover_tilt(ui: &mut Ui, a: Rect, reduce: bool) -> Vec2 {
         vec2((k*d.x/a.width().max(1.)).clamp(-1.,1.), (k*d.y/a.height().max(1.)).clamp(-1.,1.))
     });
     let id = ui.make_id("cover-spring");
-    ui.ctx.animate_vec2(id, target, Tuning::new(0.24, 1.)).value()
+    ui.ctx.animate_vec2(id, target, Tuning::new(0.28, 0.94)).value()
 }
 
 fn device_icon(kind: connect::DeviceKind) -> Icon {
@@ -510,6 +531,7 @@ impl Desk {
         let words: bool = ctx.get(Id::new("idle-show-words"));
         let margin = (screen.width() * 0.045).clamp(16., 76.);
         let a = screen.shrink(margin.min(screen.height() * 0.06));
+        let alpha = controls_alpha(ctx, self.extra.reduce);
         region(ctx, "immersion", a, |ui| {
             ui.opacity = opacity;
             let (w,h) = (a.width(),a.height());
@@ -547,18 +569,32 @@ impl Desk {
             ui.painter().text(a.min+vec2(x,y+title.size.y+8.),&by,Color::white(0.78));
             let controls = sub(a,x,y+meta+8.,width,98.);
             ui.ctx.set(Id::new("idle-controls"), sub(a,x,y,width,deck));
-            if song.narration.is_none() {
-                self.progress(ui, sub(controls,0.,0.,width,32.));
+            if alpha < 1. && song.narration.is_none() {
+                ui.opacity = opacity * (1. - alpha);
+                let pad = if self.audio.duration_ms >= 3600000 { 62. } else { 46. };
+                let line = sub(controls, pad, 15., (width - 2.*pad).max(1.), 2.);
+                let pos = (self.audio.position_ms as f32 / self.audio.duration_ms.max(1) as f32).min(1.);
+                ui.painter().fill(line, 1., Color::white(0.22));
+                if pos > 0. {
+                    ui.painter().fill(sub(line, 0., 0., line.width()*pos, 2.), 1., Color::white(0.88));
+                }
             }
-            let scale = ((width - 46.) / 254.).clamp(0.70,1.10);
-            let mid = vec2(controls.center().x - 18.,controls.top()+67.);
-            self.transport(ui,mid,scale);
-            if icon(ui,"idle-lyrics",sub(controls,width-36.,49.,36.,36.),
-                Icon::Lyrics,tr("Lyrics"),words) {
-                ui.ctx.set(Id::new("idle-show-words"),!words);
-                if self.v.expanded { self.show_mode(usize::from(!words)); }
-                ui.ctx.request_repaint();
+            if alpha > 0.001 {
+                ui.opacity = opacity * alpha;
+                if song.narration.is_none() {
+                    self.progress(ui, sub(controls,0.,0.,width,32.));
+                }
+                let scale = ((width - 46.) / 254.).clamp(0.70,1.10);
+                let mid = vec2(controls.center().x - 18.,controls.top()+67.);
+                self.transport(ui,mid,scale);
+                if icon(ui,"idle-lyrics",sub(controls,width-36.,49.,36.,36.),
+                    Icon::Lyrics,tr("Lyrics"),words) {
+                    ui.ctx.set(Id::new("idle-show-words"),!words);
+                    if self.v.expanded { self.show_mode(usize::from(!words)); }
+                    ui.ctx.request_repaint();
+                }
             }
+            ui.opacity = opacity;
             let panel = if wide { sub(a,column+gap,0.,w-column-gap,h) }
                 else { sub(a,0.,y+deck+10.,w,(h-y-deck-10.).max(0.)) };
             ui.ctx.set(Id::new("idle-words"), if words { panel } else { art });
@@ -642,22 +678,24 @@ impl Desk {
         let video = self.extra.canvas && !self.movie.frames.is_empty()
             && self.audio.now_playing.as_ref().is_some_and(|song| song.uri == self.movie.uri);
         let x = if motion && !video && self.v.bar_old.is_some() {
-            phase(ui.ctx.time, self.v.bar_since, 0.52)
+            self.audio.now_playing.as_ref().map_or(1., |song| {
+                self.art.playback_blend(&song.art, ui.ctx.time, self.v.bar_since)
+            })
         } else { 1. };
         if let Some((old, song)) = self.v.bar_old.as_ref().zip(self.audio.now_playing.as_ref())
             .filter(|(old, song)| x < 1. && song.narration.is_none() && old.narration.is_none())
         {
-            ui.ctx.request_repaint();
             let (before, after) = (old.art.clone(), song.art.clone());
             let alpha = ui.opacity;
-            let blend = x * x * (3. - 2. * x);
-            ui.opacity = alpha * (1. - blend);
-            let back = Rect::from_center_size(a.center(), a.size() * (1. - 0.18 * x));
-            self.cover(ui, back, &before, false, Icon::Music);
-            ui.opacity = alpha * blend;
-            let front = Rect::from_center_size(a.center(), a.size() * (0.90 + 0.10 * x));
-            self.cover(ui, front, &after, false, Icon::Music);
-            ui.opacity = alpha;
+            self.cover(ui, a, &before, false, Icon::Music);
+            if x > 0. {
+                ui.ctx.request_repaint();
+                ui.opacity = alpha * x;
+                self.cover(ui, a, &after, false, Icon::Music);
+                ui.opacity = alpha;
+            } else {
+                ui.ctx.request_repaint_after(Duration::from_millis(100));
+            }
         } else {
             self.now_art(ui, a);
         }

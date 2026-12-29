@@ -675,7 +675,7 @@ pub fn draw(
     use rustify_player::{AbRepeatAction,MIN_AB_GAP_MS};
     let was_idle: bool = ctx.get(Id::new("stage-idle"));
     let input = shell::wake(ctx, was_idle);
-    let idle = shell::immersion_due(ctx, snapshot.has_track && (was_idle || snapshot.playing && !snapshot.loading), input);
+    let idle = shell::immersion_due(ctx, snapshot.has_track && (was_idle || snapshot.playing && !snapshot.loading), input, 60.);
     let escape=ctx.input.take_key(Key::Escape) && !was_idle;
     if was_idle && input {
         ctx.input.pressed = false;

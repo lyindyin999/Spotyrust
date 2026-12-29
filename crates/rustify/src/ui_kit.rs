@@ -1215,6 +1215,17 @@ impl Art {
         }
     }
 
+    // The full-size cover follows the wallpaper clock, including network delay.
+    // Stop holding stale art after 1.5 s if a source never becomes available.
+    pub fn playback_blend(&self, art: &ImageSet, now: f64, changed: f64) -> f32 {
+        if now - changed > 2. || art.sources.is_empty() { return 1.; }
+        if !urls(art).any(|u| self.images.contains_key(u.as_ref())) {
+            return if now - changed < 1.5 { 0. } else { 1. };
+        }
+        let t = ((now - self.since.max(changed)) * 2.1).clamp(0., 1.) as f32;
+        t * t * (3. - 2. * t)
+    }
+
     /// `light` is the brightest the picture may get behind text, from 0 to 255.
     pub fn wallpaper(&mut self, ctx: &mut Context, art: Option<&ImageSet>, g: ImageId, color: u32, light: f32, track: bool) {
         let id = art.and_then(|art| {
@@ -1589,9 +1600,14 @@ mod tests {
         art.wallpaper(&mut ctx, Some(&second), g, 0, 54., true);
         assert_eq!(art.wall, Some(art.images[&a].blur));
         assert_eq!(art.wall_light, art.images[&a].light);
+        assert_eq!(art.playback_blend(&second, 0.4, 0.), 0.);
+        ctx.time = 0.5;
         art.insert(&mut ctx, b.clone(), Ok(pixels()));
         art.wallpaper(&mut ctx, Some(&second), g, 0, 54., true);
         assert_eq!(art.wall, Some(art.images[&b].blur));
+        assert_eq!(art.playback_blend(&second, 0.5, 0.), 0.);
+        assert!((art.playback_blend(&second, 0.5 + 0.5 / 2.1, 0.) - 0.5).abs() < 0.001);
+        assert_eq!(art.playback_blend(&second, 1., 0.), 1.);
         art.wallpaper(&mut ctx, None, g, 0, 54., false);
         assert!(art.wall.is_none());
         assert_eq!(art.wall_light, 0.);
