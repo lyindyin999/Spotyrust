@@ -1490,5 +1490,40 @@ async fn immersion_walk() {
         host.step(&mut p, 0.02, &[E::Key(Key::Escape)]);
         assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
         assert!(p.0.v.expanded, "Escape should return to the expanded player");
+
+        // Explicit entry bypasses snooze and playback state. Preserve the user's lyrics choice.
+        Arc::make_mut(&mut p.2).paused = true;
+        host.step(&mut p, 0.02, &[E::Key(Key::Char('i')), E::Text("i".into())]);
+        assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
+        assert!(host.ctx.get::<bool>(Id::new("idle-show-words")));
+        host.step(&mut p, 0.02, &[E::Key(Key::Char('i')), E::Text("i".into())]);
+        assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
+        assert!(p.0.v.expanded && p.0.v.stage.mode == 1);
+
+        p.0.v.expanded = false;
+        p.0.v.editing = true;
+        host.step(&mut p, 0.02, &[E::Key(Key::Char('i')), E::Text("i".into())]);
+        assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
+        for _ in 0..20 { host.step(&mut p,0.06,&[]); }
+        save(&host,"bar");
+        let bar = p.0.v.floating[0];
+        if bar.width() >= 620. {
+            let enter = vec2(bar.right()-140.,bar.center().y);
+            host.step(&mut p,0.02,&[E::PointerMoved(enter)]);
+            host.step(&mut p,0.02,&[E::PointerDown]);
+            host.step(&mut p,0.02,&[E::PointerUp]);
+        } else {
+            host.step(&mut p,0.02,&[E::Key(Key::Char('i'))]);
+        }
+        for _ in 0..12 { host.step(&mut p,0.06,&[]); }
+        assert!(host.ctx.get::<bool>(Id::new("stage-idle")), "manual entry on {name}");
+        let deck: Rect = host.ctx.get(Id::new("idle-controls"));
+        let exit = vec2(deck.right()-54., deck.bottom()-22.);
+        host.step(&mut p,0.02,&[E::PointerMoved(exit)]);
+        host.step(&mut p,0.02,&[E::PointerDown]);
+        host.step(&mut p,0.02,&[E::PointerUp]);
+        host.step(&mut p,0.02,&[]);
+        assert!(!host.ctx.get::<bool>(Id::new("stage-idle")));
+        assert!(previous == p.0.route);
     }
 }

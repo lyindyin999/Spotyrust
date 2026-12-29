@@ -432,9 +432,19 @@ impl Desk {
         #[cfg(feature = "lab")]
         self.lab_keys(ctx);
         let was_idle: bool = ctx.get(Id::new("stage-idle"));
-        let input = wake(ctx, was_idle);
         let editing = self.v.editing || self.v.library_typing || self.dj.editing;
+        // Buttons are painted after the routing decision. Consume their request once.
+        let button = ctx.take::<bool>(Id::new("immersion-toggle"));
+        let shortcut = !editing && !self.v.searching && ctx.input.preedit.is_none()
+            && ctx.input.keys.iter().any(|&(key, m)| key == Key::Char('i')
+                && !m.ctrl && !m.command && !m.alt && !m.shift);
+        let toggle = button || shortcut;
+        let input = (was_idle && toggle) || wake(ctx, was_idle);
         if was_idle && input {
+            if shortcut {
+                ctx.input.take_key(Key::Char('i'));
+                ctx.input.text.clear();
+            }
             // Dismiss without activating controls underneath the artwork.
             ctx.input.take_key(Key::Escape);
             ctx.input.pressed = false;
@@ -443,18 +453,29 @@ impl Desk {
             ctx.input.double_clicked = false;
         }
         let show_news = self.begin(ctx);
-        let eligible = (was_idle || (self.audio.is_playing() && !self.audio.audio_loading))
-            && self.audio.now_playing.is_some() && !editing && !show_news && (was_idle || !ctx.any_active())
+        let available = self.audio.now_playing.is_some() && !show_news && (was_idle || !ctx.any_active())
             && self.v.menu.is_none() && self.v.artist_modal.is_none()
             && self.v.credits.is_none() && !self.dj.open && !self.updater.visible();
         let delay = idle_delay(&self.route, self.v.expanded, self.v.searching);
-        let idle = immersion_due(ctx, eligible && delay.is_some(), input, delay.unwrap_or(60.));
+        let manual = toggle && !was_idle && available && ctx.input.focused;
+        let automatic = !editing && delay.is_some() && self.audio.is_playing() && !self.audio.audio_loading;
+        let idle = if manual {
+            ctx.close_popups();
+            ctx.set_focus(None);
+            ctx.set(Id::new("stage-idle"), true);
+            true
+        } else {
+            // Search and Settings block only automatic entry.
+            immersion_due(ctx, available && (was_idle || automatic), input, delay.unwrap_or(60.))
+        };
         ctx.set(Id::new("stage-fade"), 0f32);
         let screen = ctx.screen;
         self.backdrop(ctx, g);
         if idle {
             if !was_idle {
-                ctx.set(Id::new("idle-show-words"), self.v.expanded && self.v.stage.mode == 1);
+                let words = if self.v.expanded { self.v.stage.mode == 1 }
+                    else { manual && self.v.pane == Pane::Lyrics };
+                ctx.set(Id::new("idle-show-words"), words);
                 ctx.set(Id::new("idle-enter"), ctx.time);
             }
             let start: f64 = ctx.get(Id::new("idle-enter"));

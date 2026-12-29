@@ -493,6 +493,15 @@ impl Desk {
             }
         }
     }
+    pub(super) fn immersion_button(&self, ui: &mut Ui, a: Rect, active: bool) {
+        if self.audio.now_playing.is_none() { return; }
+        let label = if active { tr("Exit immersion  ·  I") } else { tr("Immersion  ·  I") };
+        if icon(ui, "immersion-toggle", a, Icon::Expand, label, active) {
+            ui.ctx.set(Id::new("immersion-toggle"), true);
+            ui.ctx.request_repaint();
+        }
+    }
+
     /// The player that floats over the page. `small` puts the seek line on a row of its own.
     pub fn player_bar(&mut self, ui: &mut Ui, a: Rect, small: bool) {
         let w = a.width();
@@ -525,7 +534,7 @@ impl Desk {
         let roomy = w >= 860.;
         // Without room for them, Lyrics and Queue are in the menu.
         let panes = w >= 620.;
-        let (tools, mid_w) = if roomy { (268., 368.) } else if panes { (124., 248.) } else { (52., 248.) };
+        let (tools, mid_w) = if roomy { (268., 368.) } else if panes { (160., 248.) } else { (52., 248.) };
         let mid = if roomy { w * 0.5 } else { w - tools - 12. - mid_w * 0.5 };
         let room = mid - mid_w * 0.5 - 12. - 74.;
         self.track_line(ui, sub(a, 74., 17., room, 42.), 14.5);
@@ -535,9 +544,10 @@ impl Desk {
         }
         let x = w - 122.;
         if roomy {
-            self.volume(ui, sub(a, x - 138., 21., 126., 34.))
+            self.volume(ui, sub(a, x - 138., 21., 96., 34.))
         }
         if panes {
+            self.immersion_button(ui, sub(a, x - 36., 20., 36., 36.), false);
             for (n, i, label, pane) in [(0., Icon::Lyrics, "Lyrics", Pane::Lyrics), (1., Icon::MusicQueue, "Queue", Pane::Queue)] {
                 if icon(ui, label, sub(a, x + n * 36., 20., 36., 36.), i, tr(label), self.v.pane == pane) {
                     self.flip(pane)
@@ -627,6 +637,11 @@ impl Desk {
                 (close, song) = (true, true)
             }
             if width < 620. {
+                if audio.now_playing.is_some() && ui.add(MenuItem::new(tr("Immersion")).icon(Icon::Expand).shortcut("I")).clicked() {
+                    ui.ctx.set(Id::new("immersion-toggle"), true);
+                    ui.ctx.request_repaint();
+                    close = true;
+                }
                 for (i, label, pane) in [(Icon::Lyrics, "Lyrics", Pane::Lyrics), (Icon::MusicQueue, "Queue", Pane::Queue)] {
                     if ui.add(MenuItem::new(tr(label)).icon(i).checked(self.v.pane == pane)).clicked() {
                         self.flip(pane);

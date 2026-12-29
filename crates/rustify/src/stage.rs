@@ -565,6 +565,7 @@ impl Desk {
             let mid = vec2(controls.center().x,controls.top()+67.);
             self.transport(ui,mid,scale);
             self.volume(ui, sub(controls,0.,103.,(width * 0.46).min(186.),34.));
+            self.immersion_button(ui, sub(controls,width-72.,102.,36.,36.), true);
             if icon(ui,"idle-lyrics",sub(controls,width-36.,102.,36.,36.),
                 Icon::Lyrics,tr("Lyrics"),words) {
                 self.toggle_idle_words(ui.ctx);
@@ -741,8 +742,9 @@ impl Desk {
         }
         self.transport(ui, vec2(a.center().x, a.top() + 176.), (w / 300.).clamp(0.82, 1.06));
         let y = DECK - 36.;
-        self.volume(ui, sub(a, -6., y + 1., (w - 128.).min(170.), 34.));
+        self.volume(ui, sub(a, -6., y + 1., (w - 158.).min(170.), 34.));
         let words = self.v.stage.mode == 1;
+        self.immersion_button(ui, sub(a, w - 144., y, 36., 36.), false);
         if icon(ui, "stage-words", sub(a, w - 108., y, 36., 36.), Icon::Lyrics, tr("Lyrics"), words) {
             self.show_mode(if words { 0 } else { 1 })
         }
