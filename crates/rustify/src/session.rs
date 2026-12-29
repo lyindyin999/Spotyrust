@@ -1,10 +1,10 @@
 use super::*;
-// Only the thin progress indicator changes when the immersion deck is hidden.
+// Keep the deck visible but poll less often once the entrance has settled.
 // Input, busy work and animations can still schedule an earlier frame.
 fn playback_poll_ms(ctx: &mut Context, remaining_ms: u64) -> u64 {
     let quiet = ctx.get::<bool>(Id::new("stage-idle"))
         && !ctx.get::<bool>(Id::new("idle-show-words"))
-        && ctx.try_get::<f32>(Id::new("idle-controls-alpha")).is_some_and(|x| x <= 0.001)
+        && ctx.time - ctx.get::<f64>(Id::new("idle-enter")) >= 4.
         && !shell::activity(ctx);
     if quiet && remaining_ms > 1000 { 250 } else { 125 }
 }
@@ -14,7 +14,9 @@ fn quiet_poll_keeps_lyrics_controls_and_track_ends_responsive() {
     let mut ctx = Context::new();
     assert_eq!(playback_poll_ms(&mut ctx, 8000), 125);
     ctx.set(Id::new("stage-idle"), true);
-    ctx.set(Id::new("idle-controls-alpha"), 0f32);
+    ctx.set(Id::new("idle-enter"), 0f64);
+    assert_eq!(playback_poll_ms(&mut ctx, 8000), 125);
+    ctx.time = 5.;
     assert_eq!(playback_poll_ms(&mut ctx, 8000), 250);
     assert_eq!(playback_poll_ms(&mut ctx, 500), 125);
     ctx.set(Id::new("idle-show-words"), true);

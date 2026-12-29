@@ -16,27 +16,6 @@ pub(crate) fn phase(time: f64, start: f64, duration: f64) -> f32 {
     let x = ((time - start) / duration).clamp(0., 1.) as f32;
     1. - (1. - x).powi(3) * (1. + 3. * x)
 }
-// Schedule a single wakeup while the controls are at rest.
-fn controls_alpha(ctx: &mut Context, reduce: bool) -> f32 {
-    let entered: f64 = ctx.get(Id::new("idle-enter"));
-    let key = Id::new("idle-controls-time");
-    let last = ctx.get::<f64>(key).max(entered);
-    let last = if shell::activity(ctx) || ctx.any_active() { ctx.time } else { last };
-    ctx.set(key, last);
-    let remaining = 4. - (ctx.time - last);
-    if remaining > 0. {
-        ctx.request_repaint_after(Duration::from_secs_f64(remaining));
-    }
-    let show = remaining > 0.;
-    let alpha = if reduce || ctx.theme.reduce_motion {
-        if show { 1. } else { 0. }
-    } else {
-        ctx.animate_bool(Id::new("idle-controls-visible"), show, Tuning::new(if show { 0.16 } else { 0.36 }, 1.)).clamp(0., 1.)
-    };
-    ctx.set(Id::new("idle-controls-alpha"), alpha);
-    alpha
-}
-
 /// Motion is relative to the artwork, so its edges have the same depth
 /// regardless of window size. A held pointer increases the response.
 pub(super) fn cover_tilt(ui: &mut Ui, a: Rect, reduce: bool) -> Vec2 {
@@ -535,7 +514,6 @@ impl Desk {
         let words: bool = ctx.get(Id::new("idle-show-words"));
         let margin = (screen.width() * 0.045).clamp(16., 76.);
         let a = screen.shrink(margin.min(screen.height() * 0.06));
-        let alpha = controls_alpha(ctx, self.extra.reduce);
         region(ctx, "immersion", a, |ui| {
             ui.opacity = opacity;
             let (w,h) = (a.width(),a.height());
@@ -573,32 +551,18 @@ impl Desk {
             ui.painter().text(a.min+vec2(x,y+title.size.y+8.),&by,Color::white(0.78));
             let controls = sub(a,x,y+meta+8.,width,98.);
             ui.ctx.set(Id::new("idle-controls"), sub(a,x,y,width,deck));
-            if alpha < 1. && song.narration.is_none() {
-                ui.opacity = opacity * (1. - alpha);
-                let pad = if self.audio.duration_ms >= 3600000 { 62. } else { 46. };
-                let line = sub(controls, pad, 15., (width - 2.*pad).max(1.), 2.);
-                let pos = (self.audio.position_ms as f32 / self.audio.duration_ms.max(1) as f32).min(1.);
-                ui.painter().fill(line, 1., Color::white(0.22));
-                if pos > 0. {
-                    ui.painter().fill(sub(line, 0., 0., line.width()*pos, 2.), 1., Color::white(0.88));
-                }
+            if song.narration.is_none() {
+                self.progress(ui, sub(controls,0.,0.,width,32.));
             }
-            if alpha > 0.001 {
-                ui.opacity = opacity * alpha;
-                if song.narration.is_none() {
-                    self.progress(ui, sub(controls,0.,0.,width,32.));
-                }
-                let scale = ((width - 46.) / 254.).clamp(0.70,1.10);
-                let mid = vec2(controls.center().x - 18.,controls.top()+67.);
-                self.transport(ui,mid,scale);
-                if icon(ui,"idle-lyrics",sub(controls,width-36.,49.,36.,36.),
-                    Icon::Lyrics,tr("Lyrics"),words) {
-                    ui.ctx.set(Id::new("idle-show-words"),!words);
-                    if self.v.expanded { self.show_mode(usize::from(!words)); }
-                    ui.ctx.request_repaint();
-                }
+            let scale = ((width - 46.) / 254.).clamp(0.70,1.10);
+            let mid = vec2(controls.center().x - 18.,controls.top()+67.);
+            self.transport(ui,mid,scale);
+            if icon(ui,"idle-lyrics",sub(controls,width-36.,49.,36.,36.),
+                Icon::Lyrics,tr("Lyrics"),words) {
+                ui.ctx.set(Id::new("idle-show-words"),!words);
+                if self.v.expanded { self.show_mode(usize::from(!words)); }
+                ui.ctx.request_repaint();
             }
-            ui.opacity = opacity;
             let panel = if wide { sub(a,column+gap,0.,w-column-gap,h) }
                 else { sub(a,0.,y+deck+10.,w,(h-y-deck-10.).max(0.)) };
             ui.ctx.set(Id::new("idle-words"), if words { panel } else { art });

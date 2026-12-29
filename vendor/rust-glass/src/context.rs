@@ -727,15 +727,24 @@ impl Context {
         }
     }
 
+    // Update an animation in one state lookup, refreshing its retention timestamps.
+    fn spring_mut<T: Default + 'static>(&mut self, id: Id) -> &mut T {
+        let stamp = (self.frame, self.time);
+        let (value, frame, time) = self.states.entry((id, TypeId::of::<T>()))
+            .or_insert_with(|| (Box::new(T::default()), stamp.0, stamp.1));
+        (*frame, *time) = stamp;
+        value.downcast_mut::<T>().expect("state keyed by its type")
+    }
+
     /// Moves a value stored under `id` towards `target` on a spring and returns
     /// it. Keeps asking for frames until it arrives.
     pub fn animate(&mut self, id: Id, target: f32, tuning: Tuning) -> f32 {
-        let mut s: Spring = self.get(id);
-        if s.step(target, self.tuning(tuning), self.dt) {
-            self.repaint = true;
-        }
-        self.set(id, s);
-        s.value
+        let (tuning, dt) = (self.tuning(tuning), self.dt);
+        let s = self.spring_mut::<Spring>(id);
+        let moving = s.step(target, tuning, dt);
+        let result = s.value;
+        self.repaint |= moving;
+        result
     }
     /// Like [`Self::animate`], towards 1 when `on` and 0 when off.
     pub fn animate_bool(&mut self, id: Id, on: bool, tuning: Tuning) -> f32 {
@@ -744,12 +753,12 @@ impl Context {
     /// Like [`Self::animate`], for a point. Returns the spring, so you can read
     /// its velocity too.
     pub fn animate_vec2(&mut self, id: Id, target: Vec2, tuning: Tuning) -> Spring2d {
-        let mut s: Spring2d = self.get(id);
-        if s.step(target, self.tuning(tuning), self.dt) {
-            self.repaint = true;
-        }
-        self.set(id, s);
-        s
+        let (tuning, dt) = (self.tuning(tuning), self.dt);
+        let s = self.spring_mut::<Spring2d>(id);
+        let moving = s.step(target, tuning, dt);
+        let result = s.clone();
+        self.repaint |= moving;
+        result
     }
 
     /// Returns `tuning` as it should be used: unchanged, or short and without

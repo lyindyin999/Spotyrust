@@ -1397,7 +1397,15 @@ async fn immersion_walk() {
         save(&host,"player");
         host.step(&mut p, 4.1, &[]);
         for _ in 0..28 { host.step(&mut p, 0.04, &[]); }
-        assert!(host.ctx.get::<f32>(Id::new("idle-controls-alpha")) < 0.01);
+        let check_deck = |h: &Headless| {
+            for label in ["Seek", "Previous", "Pause", "Next", "Lyrics"] {
+                assert!(h.ctx.access_nodes().iter().any(|n| n.label == label && h.ctx.screen.contains(n.rect.center())),
+                    "{name} missing {label}");
+            }
+        };
+        check_deck(&host);
+        host.step(&mut p, 60., &[]);
+        check_deck(&host);
         eprintln!("PERF {name} quiet repaint={} next_ms={:?}", host.ctx.wants_repaint(),
             host.ctx.repaint_deadline().map(|t| (t-host.ctx.time)*1000.));
         save(&host, "quiet");
@@ -1407,7 +1415,7 @@ async fn immersion_walk() {
         let controls: Rect = host.ctx.get(Id::new("idle-controls"));
         host.step(&mut p,0.02,&[E::PointerMoved(art.center()+art.size()*0.32)]);
         for _ in 0..8 { host.step(&mut p,0.06,&[]); }
-        assert!(host.ctx.get::<f32>(Id::new("idle-controls-alpha")) > 0.95);
+        check_deck(&host);
         save(&host,"hover");
         assert!(host.ctx.get::<bool>(Id::new("stage-idle")));
         let button = vec2(controls.right()-18.,controls.bottom()-37.);
@@ -1415,6 +1423,7 @@ async fn immersion_walk() {
         host.step(&mut p,0.02,&[E::PointerDown]);
         host.step(&mut p,0.02,&[E::PointerUp]);
         for _ in 0..12 { host.step(&mut p,0.05,&[]); }
+        check_deck(&host);
         save(&host,"words");
         assert!(host.ctx.get::<bool>(Id::new("idle-show-words")));
         // A pointer leaving the artwork must not close the player.

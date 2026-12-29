@@ -142,12 +142,13 @@ jobs:
             # Run the same scroll workload on the same host, outside the working tree.
             base="$RUNNER_TEMP/scroll-base"
             mkdir -p "$base"
-            git archive HEAD~2 | tar -x -C "$base"
+            git archive HEAD^ | tar -x -C "$base"
             export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
-            (cd "$base" && LAB_OUT="$RUNNER_TEMP/base-shots" run_walk)
+            (cd "$base" && export LAB_OUT="$RUNNER_TEMP/base-shots" && run_walk && run_walk)
             cargo clean -p rustify
           fi
           run_walk
+          if [[ "$COMPARE_UI" == "true" ]]; then run_walk; fi
         env:
           COMPARE_UI: ${{ contains(github.event.head_commit.message, '[compare-ui]') }}
       - uses: actions/upload-artifact@v4
