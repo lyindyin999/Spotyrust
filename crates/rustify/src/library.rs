@@ -711,6 +711,8 @@ impl Desk {
             let next = self.v.page_lag.shift(ui.clip, b.center().y + h);
             let mut b = b.translate(shift);
             b.max.y -= (shift.y - next.y - 2.).max(0.);
+            // Padding covers possible displacement, not necessarily visible rows.
+            if !b.intersects(&ui.clip) { continue; }
             let mid = |x: f32, w: f32| sub(b, x, 0., w, b.height());
             let id = ui.make_id(("row", list.limit, i, &t.uri));
             let source = || list.own.and_then(|l| l.uids.get(src).filter(|x| !x.is_empty()).map(|x| (list.uri.to_owned(), x.clone())));

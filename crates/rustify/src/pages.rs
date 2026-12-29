@@ -961,6 +961,7 @@ impl Desk {
         let n = if n > cols { n - n % cols } else { n };
         for (i, b) in cells(ui, n, cols, vec2(12., 8.), ENTRY) {
             let b = b.translate(self.v.page_lag.shift(ui.clip, b.center().y));
+            if !b.intersects(&ui.clip) { continue; }
             let c = &first.cards[i];
             self.entry(ui, i, b, c, self.audio.is_context_active(&c.uri))
         }

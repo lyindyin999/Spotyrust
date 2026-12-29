@@ -123,6 +123,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 3
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y libasound2-dev libpulse-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libvulkan1 libssl-dev libdbus-1-dev
@@ -134,7 +135,21 @@ jobs:
           mkdir -p "$RUSTIFY_FIXTURE/art" "$LAB_OUT"
           mkdir -m 700 "$XDG_RUNTIME_DIR"
           cp assets/spotyrust.png "$RUSTIFY_FIXTURE/art/water.jpg"
-          cargo test --locked -p rustify --features lab --bin Rustify immersion_walk -- --ignored --nocapture
+          run_walk() {
+            cargo test --locked -p rustify --features lab --bin Rustify immersion_walk -- --ignored --nocapture
+          }
+          if [[ "$COMPARE_UI" == "true" ]]; then
+            # Run the same scroll workload on the same host, outside the working tree.
+            base="$RUNNER_TEMP/scroll-base"
+            mkdir -p "$base"
+            git archive HEAD~2 | tar -x -C "$base"
+            export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+            (cd "$base" && LAB_OUT="$RUNNER_TEMP/base-shots" run_walk)
+            cargo clean -p rustify
+          fi
+          run_walk
+        env:
+          COMPARE_UI: ${{ contains(github.event.head_commit.message, '[compare-ui]') }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
