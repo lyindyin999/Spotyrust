@@ -168,8 +168,13 @@ pub(crate) fn mend(l: &mut Lyrics, others: &[Lyrics]) {
         let slower = !line.syllables.iter().all(|s| s.end_ms.is_some()) && rushed(line) && line.syllables.last().is_some_and(|s| s.start_ms.saturating_sub(line.start_ms) < long * 3 / 4);
         if room > 0 && (slower || late) {
             spread(line, long)
-        } else if pushed {
-            line.end_ms = line.end_ms.map(|e| e.min(next.unwrap_or(e)))
+        } else if pushed && room > 0 {
+            if let Some(limit) = next {
+                line.end_ms = line.end_ms.map(|e| e.min(limit));
+                for cue in &mut line.syllables {
+                    cue.end_ms = cue.end_ms.map(|e| e.min(limit)).filter(|&e| e > cue.start_ms);
+                }
+            }
         }
     }
 }
@@ -236,9 +241,11 @@ mod tests {
     fn words_move_with_their_line_and_end_before_the_next() {
         let mut l = song(OURS);
         l.lines[1] = timed(WORDS[1], 5000, 1000);
+        l.lines[1].syllables.last_mut().unwrap().end_ms = Some(9000);
         l.lines[2] = timed(WORDS[2], 11_000, 300);
         mend(&mut l, &[song(FIRST), song(SECOND)]);
         assert_eq!((l.lines[2].start_ms, l.lines[2].syllables[1].start_ms, l.lines[2].end_ms), (8225, 8525, Some(9125)));
+        assert_eq!(l.lines[1].syllables.last().unwrap().end_ms, Some(8225));
         assert_eq!(l.lines[1].end_ms, Some(8225), "it does not sing over the line that came closer");
     }
 }

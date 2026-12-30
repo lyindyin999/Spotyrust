@@ -143,6 +143,13 @@ impl Jobs {
                                 return Ok(Page::Lyrics(text));
                             }
                         }
+                        // Local speed repair must also run when the consensus query timed out.
+                        if !detailed {
+                            if let Ok(Ok(Page::Lyrics(mut text))) = original {
+                                crate::lyrics_timing::mend(&mut text, &[]);
+                                return Ok(Page::Lyrics(text));
+                            }
+                        }
                         return original.unwrap_or_else(|_| Err(SpotifyError::Status {
                             status: 408, body: "Lyrics timeout".into(),
                         }));

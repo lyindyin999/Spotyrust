@@ -12,7 +12,9 @@ fn sibling() -> Option<PathBuf> {
     let folder = exe.parent()?;
     if !folder.ends_with("Contents/MacOS") { return None; }
     let file = folder.join(NEXT);
-    file.symlink_metadata().ok()?.is_file().then_some(file)
+    use std::os::unix::fs::PermissionsExt;
+    let meta = file.symlink_metadata().ok()?;
+    (meta.is_file() && meta.permissions().mode() & 0o111 != 0).then_some(file)
 }
 
 pub(super) fn available() -> bool {
@@ -21,7 +23,7 @@ pub(super) fn available() -> bool {
 }
 
 pub(super) fn request(ctx: &mut Context) {
-    if available() && !SWITCH.swap(true, Ordering::SeqCst) {
+    if sibling().is_some() && !SWITCH.swap(true, Ordering::SeqCst) {
         ctx.host_commands.push(HostCommand::Close);
     }
 }
@@ -45,6 +47,8 @@ pub(super) fn finish() {
         if let Some(path) = sibling() {
             let error = std::process::Command::new(path).exec();
             report_startup_error(&format!("Could not switch player: {error}"));
+        } else {
+            report_startup_error("The other player is missing or cannot be executed.");
         }
     }
 }
