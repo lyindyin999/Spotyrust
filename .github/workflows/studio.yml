@@ -118,7 +118,7 @@ jobs:
           cargo test --locked -p rustify-core lyrics
           cargo test --locked -p rustify-audio mix
           cargo test --locked -p rustify-player --lib
-          cargo test --locked -p rustify --features lab --bin Rustify -- sung:: mix:: friends:: song_tempo::
+          cargo test --locked -p rustify --features lab --bin Rustify -- sung:: verse:: mix:: friends:: song_tempo::
       - name: Studio walkthrough
         working-directory: studio
         run: |
