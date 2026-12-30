@@ -178,7 +178,7 @@ pub(crate) fn mend(l: &mut Lyrics, others: &[Lyrics]) {
 mod tests {
     use super::*;
 
-    const WORDS: [&str; 9] = ["alpha zero one", "bravo zero two", "again marker three", "again marker three", "delta zero five", "sixth sample", "seventh sample", "eighth sample", "ninth sample"];
+    const WORDS: [&str; 9] = ["alpha zero one", "bravo zero test two", "again marker three", "again marker three", "delta zero five", "sixth sample", "seventh sample", "eighth sample", "ninth sample"];
     fn song(at: [u64; 9]) -> Lyrics {
         let lines = WORDS.iter().zip(at).map(|(w, start_ms)| LyricLine { start_ms, words: w.to_string(), ..Default::default() }).collect();
         Lyrics { sync_type: "LINE_SYNCED".into(), lines, ..Default::default() }

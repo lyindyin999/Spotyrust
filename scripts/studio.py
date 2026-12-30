@@ -23,7 +23,7 @@ change("crates/rustify/src/main.rs", "        report_startup_error(&error);\n   
 change("crates/rustify/src/main.rs", "fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {", "fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {\n        #[cfg(target_os = \"macos\")]\n        if player_switch::shortcut(ctx) { return; }")
 change("crates/rustify/src/main.rs", "fn close_requested(&mut self, ctx: &mut Context) -> bool {", "fn close_requested(&mut self, ctx: &mut Context) -> bool {\n        #[cfg(target_os = \"macos\")]\n        if player_switch::pending() {\n            self.remember_window();\n            self.shutdown();\n            return true;\n        }")
 change("crates/rustify/src/playback.rs", "        rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {", "        rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {\n            #[cfg(target_os = \"macos\")]\n            if player_switch::available() && ui.add(MenuItem::new(player_switch::LABEL).icon(Icon::Music).shortcut(\"⇧⌘J\")).clicked() {\n                player_switch::request(ui.ctx);\n                close = true;\n            }")
-change("crates/rustify-core/src/login/keychain.rs", "Some(name) => name,", "Some(\"spotyrust\") => \"local.spotyrust.player\",\n    Some(name) => name,")
+change("crates/rustify-core/src/login/keychain.rs", "Some(name) => name,", 'Some(_) => "local.spotyrust.player",')
 change("crates/rustify/src/main.rs", "\"interface.json\"", "\"interface-studio.json\"")
 change("crates/rustify/src/session.rs", "\"interface.json\"", "\"interface-studio.json\"")
 change("crates/rustify/src/i18n/mod.rs", "\"interface.json\"", "\"interface-studio.json\"")
