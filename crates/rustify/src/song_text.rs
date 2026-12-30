@@ -48,6 +48,7 @@ struct Entry {
     artist_name: String,
     album_name: Option<String>,
     duration: f64,
+    lyricsfile: Option<String>,
     synced_lyrics: Option<String>,
     plain_lyrics: Option<String>,
 }
@@ -125,13 +126,109 @@ fn artist_matches(row: &str, artist: &str, track: &Track) -> bool {
     split.split([',', ';']).any(matches)
 }
 
+// Flat LRCLIB Lyricsfile parser, adapted from Rustify 0.2.3 (MIT).
+use super::lyrics::{LyricLine, Syllable};
+const MOST_LINES: usize = 2048;
+const MOST_LETTERS: usize = 512;
+const LONGEST_MS: u64 = 86_400_000;
+
+fn scalar(s: &str) -> Option<String> {
+    if let Some(inner) = s.strip_prefix('\'') {
+        let inner = inner.strip_suffix('\'')?;
+        return (!inner.replace("''", "").contains('\'')).then(|| inner.replace("''", "'"));
+    }
+    if s.starts_with('"') {
+        return serde_json::from_str(s).ok();
+    }
+    (!s.starts_with(['|', '>', '&', '*', '!', '[', '{'])).then(|| s.to_owned())
+}
+
+/// Times of the words of a line. Some files are timed so badly that most of a line passes at once;
+/// such a line is better off without them.
+fn cues(text: &str, words: &[LyricLine]) -> Option<Vec<Syllable>> {
+    const RUSHED_MS: u64 = 50;
+    let mut out: Vec<Syllable> = Vec::with_capacity(words.len());
+    let mut at = 0;
+    for w in words.iter().filter(|w| !w.words.trim().is_empty()) {
+        let word = w.words.trim();
+        at = text.len() - text[at..].trim_start().len();
+        if !text[at..].starts_with(word) || out.last().is_some_and(|c| c.start_ms > w.start_ms) {
+            return None;
+        }
+        out.push(Syllable { start: at, start_ms: w.start_ms, end_ms: w.end_ms.filter(|t| *t > w.start_ms) });
+        at += word.len();
+    }
+    let rushed = out.windows(2).filter(|w| w[1].start_ms - w[0].start_ms < RUSHED_MS).count();
+    (text[at..].trim().is_empty() && rushed * 2 <= out.len()).then_some(out)
+}
+
+/// Lines and words of a Lyricsfile, the YAML in which LRCLIB keeps word timings. Reads only the
+/// flat form that editors write. For anything else, and for more than a song has, it returns `None`,
+/// and the LRC is used instead.
+fn parse_lyricsfile(file: &str) -> Option<Vec<LyricLine>> {
+    // Every word takes a few lines of the file.
+    if file.len() > 1 << 20 {
+        return None;
+    }
+    let time = |value: &str| value.parse().ok().filter(|t| *t <= LONGEST_MS);
+    let mut lines: Vec<(LyricLine, Vec<LyricLine>)> = Vec::new();
+    let mut margin = None;
+    for raw in file.lines().skip_while(|l| l.trim_end() != "lines:").skip(1) {
+        let body = raw.trim_start();
+        if body.is_empty() {
+            continue;
+        }
+        let indent = raw.len() - body.len();
+        let item = body.strip_prefix("- ");
+        if indent == 0 && item.is_none() {
+            break;
+        }
+        let margin = *margin.get_or_insert(indent);
+        let of_word = indent > margin + if item.is_some() { 0 } else { 2 };
+        if item.is_some() && !of_word {
+            if lines.len() == MOST_LINES {
+                return None;
+            }
+            lines.push(Default::default())
+        }
+        let (line, words) = lines.last_mut()?;
+        if item.is_some() && of_word {
+            words.push(LyricLine::default())
+        }
+        let target = if of_word { words.last_mut().unwrap_or(line) } else { line };
+        let (key, value) = item.unwrap_or(body).split_once(':')?;
+        let value = value.trim();
+        match key.trim() {
+            "text" => target.words = scalar(value).filter(|t| t.chars().nth(MOST_LETTERS).is_none())?,
+            "start_ms" => target.start_ms = time(value)?,
+            "end_ms" => target.end_ms = time(value),
+            _ => (),
+        }
+    }
+    let lines: Vec<_> = lines
+        .into_iter()
+        .map(|(line, words)| {
+            let text = line.words.trim();
+            LyricLine { start_ms: line.start_ms, end_ms: line.end_ms.filter(|t| *t > line.start_ms), syllables: cues(text, &words).unwrap_or_default(), words: text.to_owned() }
+        })
+        .collect();
+    (!lines.is_empty() && lines.is_sorted_by_key(|l| l.start_ms)).then_some(lines)
+}
+
+#[cfg(test)]
 fn select(entries: Vec<Entry>, track: &Track, artist: &str) -> Option<Lyrics> {
+    candidates(entries, track, artist).0
+}
+
+fn candidates(entries: Vec<Entry>, track: &Track, artist: &str) -> (Option<Lyrics>, Vec<Lyrics>) {
+    let mut records = Vec::new();
     let title = title_key(&track.title);
     let artist = norm(artist);
     let album = track.album.as_ref().map(|a| norm(&a.name));
     let seconds = track.duration_ms as f64 / 1000.0;
-    entries
+    let best = entries
         .into_iter()
+        .take(64)
         .filter_map(|row| {
             let delta = (row.duration - seconds).abs();
             if title_key(&row.track_name) != title
@@ -146,10 +243,10 @@ fn select(entries: Vec<Entry>, track: &Track, artist: &str) -> Option<Lyrics> {
             }
             let timed = seconds > 0. && row.duration > 0. && delta <= 1.5;
             let same_album = album.is_some() && row.album_name.as_deref().map(norm) == album;
-            let mut out = row
-                .synced_lyrics
-                .as_deref()
-                .and_then(|s| parse_local_lyrics(true, s.as_bytes()))
+            let mut out = row.lyricsfile.as_deref().and_then(parse_lyricsfile)
+                .filter(|lines| lines.iter().any(|l| !l.words.is_empty() && !l.syllables.is_empty()))
+                .map(|lines| Lyrics { lines, sync_type: "LINE_SYNCED".into(), ..Default::default() })
+                .or_else(|| row.synced_lyrics.as_deref().and_then(|s| parse_local_lyrics(true, s.as_bytes())))
                 .filter(|l| nonempty(l) && l.sync_type == "LINE_SYNCED")
                 .or_else(|| {
                     parse_local_lyrics(false, row.plain_lyrics.as_deref()?.as_bytes())
@@ -164,9 +261,13 @@ fn select(entries: Vec<Entry>, track: &Track, artist: &str) -> Option<Lyrics> {
                 }
             }
             out.provider_display_name = Some("LRCLIB".into());
+            if timed && delta <= 1.0 && out.sync_type != "UNSYNCED" && records.len() < 12 && out.lines.len() <= 400 {
+                records.push(out.clone());
+            }
             Some((
                 (
                     out.sync_type == "LINE_SYNCED",
+                    out.lines.iter().filter(|l| !l.syllables.is_empty()).count() * 2 > out.lines.len(),
                     -(delta * 1000.0) as i64,
                     same_album,
                 ),
@@ -174,10 +275,11 @@ fn select(entries: Vec<Entry>, track: &Track, artist: &str) -> Option<Lyrics> {
             ))
         })
         .max_by_key(|(score, _)| *score)
-        .map(|(_, text)| text)
+        .map(|(_, text)| text);
+    (best, records)
 }
 
-pub async fn lookup(track: &Track) -> Option<Lyrics> {
+pub async fn lookup(track: &Track, reference: Option<&Lyrics>) -> Option<Lyrics> {
     let artist = track
         .artists
         .first()
@@ -196,12 +298,25 @@ pub async fn lookup(track: &Track) -> Option<Lyrics> {
     queries.push(vec![("q", compact.as_str())]);
     queries.push(vec![("track_name", key.as_str())]);
     let mut fallback = None;
-    for query in queries {
+    let known = reference.filter(|l| l.sync_type != "UNSYNCED" && nonempty(l));
+    // With usable timestamps only do the precise artist/title query.
+    for query in queries.into_iter().take(if known.is_some() { 1 } else { 3 }) {
         let Some(rows) = search(&query).await else {
             break;
         };
-        if let Some(text) = select(rows, track, artist) {
+        let (candidate, mut records) = candidates(rows, track, artist);
+        if let Some(old) = known {
+            let mut text = old.clone();
+            if let Some(better) = candidate.filter(|l| crate::cue_sheet::improves(old, l)) {
+                records.push(text);
+                text = better;
+            }
+            crate::lyrics_timing::mend(&mut text, &records);
+            return Some(text);
+        }
+        if let Some(mut text) = candidate {
             if text.sync_type == "LINE_SYNCED" {
+                crate::lyrics_timing::mend(&mut text, &records);
                 return Some(text);
             }
             if fallback.is_none() {
@@ -257,6 +372,7 @@ mod tests {
             artist_name: "Artist".into(),
             duration: 180.,
             album_name: None,
+            lyricsfile: None,
             synced_lyrics: Some("[00:02.30]Строка".into()),
             plain_lyrics: Some("Текст".into()),
         }
@@ -267,6 +383,17 @@ mod tests {
             duration_ms: 180000,
             ..Default::default()
         }
+    }
+    #[test]
+    fn word_file_preserves_utf8_and_rests() {
+        let mut e = entry();
+        e.lyricsfile = Some("lines:\n  - text: два три\n    start_ms: 1000\n    end_ms: 3200\n    words:\n      - text: два\n        start_ms: 1000\n        end_ms: 1400\n      - text: три\n        start_ms: 2500\n        end_ms: 3200\n".into());
+        let l = select(vec![e], &track(), "artist").unwrap();
+        let line = &l.lines[0];
+        let fill = spotyrust_lyrics::fill_at(line, 2000, 2200);
+        assert_eq!(fill(0).0, 1.);
+        assert_eq!(fill("два ".len()).0, 0.);
+        assert_eq!(line.syllables[1].start, "два ".len());
     }
     #[test]
     fn synced_and_plain() {

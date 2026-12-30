@@ -21,6 +21,7 @@ mod model;
 mod stage;
 mod verse;
 mod song_text;
+mod lyrics_timing;
 mod cue_sheet;
 mod vocal_clock;
 use rust_glass::winit::window::{Fullscreen, Window};

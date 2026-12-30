@@ -369,8 +369,9 @@ fn enhanced(raw: &str, base: u64) -> (String, Vec<Syllable>) {
     let mut marked = false;
     loop {
         let marker = rest.match_indices('<').find_map(|(i, _)| {
-            let (stamp, tail) = rest[i+1..].split_once('>')?;
-            Some((i, parse_lrc_timestamp(stamp)?, tail))
+            let after = &rest[i+1..];
+            let end = after.bytes().take(16).position(|b| b == b'>')?;
+            Some((i, parse_lrc_timestamp(&after[..end])?, &after[end+1..]))
         });
         let segment = marker.map_or(rest, |(i, _, _)| &rest[..i]);
         if !segment.trim().is_empty() {
@@ -487,4 +488,13 @@ fn separators_do_not_consume_sweep_time() {
     assert_eq!(fill(0).0, 0.5);
     assert_eq!(fill(1).0, 0.);
     assert_eq!(fill(4).0, 0.);
+}
+
+#[test]
+fn literal_angle_brackets_before_utf8_cues_do_not_hide_the_tag() {
+    let (text, cues) = enhanced("a < b <00:02.30>тест<00:03.00>", 1000);
+    assert_eq!(text, "a < b тест");
+    assert_eq!(cues[1].start, "a < b ".len());
+    assert_eq!(cues[1].end_ms, Some(3000));
+    assert!(enhanced(&"<".repeat(8192), 0).1.is_empty());
 }

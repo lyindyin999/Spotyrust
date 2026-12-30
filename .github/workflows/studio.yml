@@ -52,6 +52,32 @@ jobs:
           name: spotyrust-studio-arm64
           path: dist/macos/*.dmg
           if-no-files-found: error
+  classic:
+    name: Classic sync and immersion
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      XDG_RUNTIME_DIR: /tmp/spotyrust-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libpulse-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libvulkan1 libssl-dev libdbus-1-dev
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - run: |
+          cargo test --locked -p spotyrust-lyrics
+          cargo test --locked -p rustify --features lab --bin Rustify -- lyrics_timing:: song_text:: vocal_clock:: cue_sheet:: verse:: alignment::
+          export RUSTIFY_FIXTURE="$RUNNER_TEMP/fixture" LAB_OUT="$RUNNER_TEMP/shots"
+          mkdir -p "$RUSTIFY_FIXTURE/art" "$LAB_OUT"
+          cp assets/spotyrust.png "$RUSTIFY_FIXTURE/art/water.jpg"
+          cargo test --locked -p rustify --features lab --bin Rustify immersion_walk -- --ignored --nocapture
   verify:
     name: Linux tests
     runs-on: ubuntu-24.04

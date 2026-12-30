@@ -97,34 +97,49 @@ impl Jobs {
                                 Ok(Ok(Page::Lyrics(l))) => Some(l),
                                 _ => None,
                             };
-                            let db = cue_sheet::fetch(uri, song.duration_ms);
-                            let plus = cue_sheet::detailed(song, reference);
-                            tokio::pin!(db, plus);
-                            let grace = Duration::from_millis(300);
+                            let extra = async {
+                                let db = cue_sheet::fetch(uri, song.duration_ms);
+                                let plus = cue_sheet::detailed(song, reference);
+                                tokio::pin!(db, plus);
+                                let grace = Duration::from_millis(300);
+                                tokio::select! {
+                                    biased;
+                                    a = &mut db => match a {
+                                        None => plus.await,
+                                        Some(a) => cue_sheet::best_timing(Some(a),
+                                            tokio::time::timeout(grace, plus).await.ok().flatten()),
+                                    },
+                                    b = &mut plus => match b {
+                                        None => db.await,
+                                        Some(b) => cue_sheet::best_timing(
+                                            tokio::time::timeout(grace, db).await.ok().flatten(), Some(b)),
+                                    },
+                                }
+                            };
+                            // Start the independent lookup while waiting for TTML. With line
+                            // timings already present, allow at most 1.5 s for consensus.
+                            let known = reference.is_some_and(|l| l.sync_type != "UNSYNCED"
+                                && l.lines.iter().any(|line| !line.words.trim().is_empty()));
+                            let public = async {
+                                if known {
+                                    tokio::time::timeout(Duration::from_millis(1500),
+                                        song_text::lookup(song, reference)).await.ok().flatten()
+                                } else {
+                                    song_text::lookup(song, reference).await
+                                }
+                            };
+                            tokio::pin!(public, extra);
+                            let mut early = None;
                             let result = tokio::select! {
-                                biased;
-                                a = &mut db => match a {
-                                    None => plus.await,
-                                    Some(a) => cue_sheet::best_timing(Some(a),
-                                        tokio::time::timeout(grace, plus).await.ok().flatten()),
-                                },
-                                b = &mut plus => match b {
-                                    None => db.await,
-                                    Some(b) => cue_sheet::best_timing(
-                                        tokio::time::timeout(grace, db).await.ok().flatten(), Some(b)),
-                                },
+                                x = &mut extra => x,
+                                y = &mut public => { early = Some(y); extra.await },
                             };
                             if let Some(text) = result.filter(|t| reference.is_none_or(|old| cue_sheet::improves(old, t))) {
                                 return Ok(Page::Lyrics(text));
                             }
-                        }
-                        let fallback = match &original {
-                            Ok(Ok(Page::Lyrics(l))) if l.lines.iter().any(|line| !line.words.trim().is_empty()) => Some(l),
-                            _ => None,
-                        };
-                        if fallback.is_none_or(|l| l.sync_type == "UNSYNCED") {
-                            if let Some(text) = song_text::lookup(song).await
-                                .filter(|t| fallback.is_none_or(|old| cue_sheet::improves(old, t))) {
+                            let resolved = match early { Some(done) => done, None => public.await };
+                            if let Some(text) = resolved.filter(|t| known || reference.is_none_or(|old|
+                                old.lines.is_empty() || cue_sheet::improves(old, t))) {
                                 return Ok(Page::Lyrics(text));
                             }
                         }
