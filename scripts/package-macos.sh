@@ -20,6 +20,12 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 install -m 755 "$BIN" "$APP/Contents/MacOS/spotyrust"
 install -m 755 "$CLI" "$APP/Contents/MacOS/rustify-cli"
+if [[ -n "${STUDIO_BIN:-}" ]]; then
+    install -m 755 "$STUDIO_BIN" "$APP/Contents/MacOS/spotyrust-studio"
+    install -m 644 "$STUDIO_ROOT/LICENSE" "$APP/Contents/Resources/Rustify-LICENSE"
+    install -m 644 "$STUDIO_ROOT/crates/rustify-core/src/readings/data/NOTICE.md" "$APP/Contents/Resources/Reading-NOTICE.md"
+    install -m 644 "$ROOT/STUDIO.md" "$APP/Contents/Resources/STUDIO.md"
+fi
 install -m 644 "$ROOT/crates/rustify/src/align.py" "$APP/Contents/Resources/align.py"
 install -m 644 "$ROOT/assets/spotyrust.icns" "$APP/Contents/Resources/spotyrust.icns"
 install -m 644 "$ROOT/README.md" "$APP/Contents/Resources/README.md" 2>/dev/null || true
@@ -74,6 +80,7 @@ if command -v codesign >/dev/null 2>&1; then
     # Developer ID. For public distribution without Gatekeeper warnings,
     # sign with a Developer ID and notarize the DMG.
     codesign --force --sign - --timestamp=none "$APP/Contents/MacOS/rustify-cli"
+    if [[ -n "${STUDIO_BIN:-}" ]]; then codesign --force --sign - --timestamp=none "$APP/Contents/MacOS/spotyrust-studio"; fi
     codesign --force --sign - --timestamp=none "$APP"
 fi
 

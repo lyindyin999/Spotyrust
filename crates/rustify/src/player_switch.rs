@@ -1,0 +1,50 @@
+//! macOS only. Hand off after the event loop, audio runtime and instance lock have closed.
+use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::PathBuf;
+
+static SWITCH: AtomicBool = AtomicBool::new(false);
+const NEXT: &str = "spotyrust-studio";
+pub(super) const LABEL: &str = "Studio · Apple Music";
+
+fn sibling() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let folder = exe.parent()?;
+    if !folder.ends_with("Contents/MacOS") { return None; }
+    let file = folder.join(NEXT);
+    file.symlink_metadata().ok()?.is_file().then_some(file)
+}
+
+pub(super) fn available() -> bool {
+    static INSTALLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *INSTALLED.get_or_init(|| sibling().is_some())
+}
+
+pub(super) fn request(ctx: &mut Context) {
+    if available() && !SWITCH.swap(true, Ordering::SeqCst) {
+        ctx.host_commands.push(HostCommand::Close);
+    }
+}
+
+pub(super) fn pending() -> bool {
+    SWITCH.load(Ordering::SeqCst)
+}
+
+pub(super) fn shortcut(ctx: &mut Context) -> bool {
+    if ctx.input.keys.iter().any(|&(key, m)| key == Key::Char('j') && m.command && m.shift && !m.alt)
+        && available() {
+        request(ctx);
+        return true;
+    }
+    false
+}
+
+pub(super) fn finish() {
+    use std::os::unix::process::CommandExt;
+    if pending() {
+        if let Some(path) = sibling() {
+            let error = std::process::Command::new(path).exec();
+            report_startup_error(&format!("Could not switch player: {error}"));
+        }
+    }
+}

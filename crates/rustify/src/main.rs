@@ -507,6 +507,8 @@ impl App for Rustify {
         }
     }
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
+        #[cfg(target_os = "macos")]
+        if player_switch::shortcut(ctx) { return; }
         ctx.request_repaint_after(Duration::from_millis(400));
         if self.measure_display() {
             ctx.request_repaint()
@@ -599,6 +601,11 @@ impl App for Rustify {
         }
     }
     fn close_requested(&mut self, ctx: &mut Context) -> bool {
+        #[cfg(target_os = "macos")]
+        if player_switch::pending() {
+            self.shutdown();
+            return true;
+        }
         if self.mini.active()
             && !tray::exiting()
             && self.desk.as_ref().is_none_or(|d| !d.updater.installed && !d.updater.restarting())
@@ -732,12 +739,18 @@ fn larger_monitors_get_a_larger_interface() {
     assert_eq!(at(8640.), 1.5);
 }
 
+#[cfg(target_os = "macos")]
+mod player_switch;
+
 fn main() {
     native::tune_allocator();
     let _ = i18n::init_for_launch();
     if let Err(error) = run_app() {
         report_startup_error(&error);
+        return;
     }
+    #[cfg(target_os = "macos")]
+    player_switch::finish();
 }
 
 struct Desk {

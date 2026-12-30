@@ -614,6 +614,11 @@ impl Desk {
         let (mut close, mut song) = (false, false);
         let volume = self.v.more_has_volume;
         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
+            #[cfg(target_os = "macos")]
+            if player_switch::available() && ui.add(MenuItem::new(player_switch::LABEL).icon(Icon::Music).shortcut("⇧⌘J")).clicked() {
+                player_switch::request(ui.ctx);
+                close = true;
+            }
             if !volume {
                 let a = row(ui, 40.);
                 self.volume(ui, sub(a, 6., 3., a.width() - 16., 34.))

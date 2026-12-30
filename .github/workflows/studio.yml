@@ -1,0 +1,103 @@
+name: Spotyrust Studio
+on:
+  push:
+    branches: ['feature/spotyrust-3.3']
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: Bundle Apple Silicon
+    runs-on: macos-15-intel
+    timeout-minutes: 70
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Davidonchik/rustify
+          ref: d4eba6736a281f47455787d74ca22f2e1fe16333
+          path: studio
+          persist-credentials: false
+      - run: |
+          python3 scripts/studio.py studio
+          rustup default stable
+          rustup target add aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: studio-arm
+          workspaces: |
+            .
+            studio
+      - name: Build Studio with the Spotyrust profile
+        working-directory: studio
+        run: RUSTIFY_OWN_NAME=spotyrust cargo build --locked --release --target aarch64-apple-darwin -p rustify --bin Rustify
+      - name: Build Classic
+        run: cargo build --locked --release --workspace --target aarch64-apple-darwin
+      - name: Package both players
+        run: |
+          dir=target/aarch64-apple-darwin/release
+          export STUDIO_ROOT="$PWD/studio"
+          export STUDIO_BIN="$STUDIO_ROOT/$dir/Rustify"
+          for bin in "$dir/Rustify" "$dir/rustify-cli" "$STUDIO_BIN"; do lipo "$bin" -verify_arch arm64; done
+          ARCH=arm64 APP_ONLY=0 bash scripts/package-macos.sh "$dir/Rustify" "$dir/rustify-cli"
+          codesign --verify --deep --strict dist/macos/spotyrust.app
+          hdiutil verify dist/macos/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spotyrust-studio-arm64
+          path: dist/macos/*.dmg
+          if-no-files-found: error
+  verify:
+    name: Linux tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      XDG_RUNTIME_DIR: /tmp/spotyrust-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Davidonchik/rustify
+          ref: d4eba6736a281f47455787d74ca22f2e1fe16333
+          path: studio
+          persist-credentials: false
+      - run: |
+          python3 scripts/studio.py studio
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libpulse-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libvulkan1 libssl-dev libdbus-1-dev
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: studio-linux
+          cache-on-failure: true
+          workspaces: |
+            .
+            studio
+      - name: Test timing, audio and playback
+        working-directory: studio
+        run: |
+          cargo test --locked -p rustify-core lyrics
+          cargo test --locked -p rustify-audio mix
+          cargo test --locked -p rustify-player --lib
+          cargo test --locked -p rustify --features lab --bin Rustify -- sung:: mix:: friends:: song_tempo::
+      - name: Studio walkthrough
+        working-directory: studio
+        run: |
+          export RUSTIFY_FIXTURE="$RUNNER_TEMP/fixture" LAB_OUT="$RUNNER_TEMP/shots"
+          mkdir -p "$RUSTIFY_FIXTURE/art" "$LAB_OUT"
+          cp ../assets/spotyrust.png "$RUSTIFY_FIXTURE/art/water.jpg"
+          cargo test --locked -p rustify --features lab --bin Rustify -- --ignored --test-threads=1 lab::walk::apple_lyrics_open lab::walk::lyrics_are_sung lab::walk::albums_can_mix_in_every_theme lab::walk::spotify_bar_tempo
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: studio-shots
+          path: ${{ runner.temp }}/shots/*.png
