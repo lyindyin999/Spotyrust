@@ -4,7 +4,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-$(grep '^version = "' "$ROOT/Cargo.toml" | head -1 | cut -d'"' -f2)}"
+VERSION="${VERSION:-3.3.0}"
+ENGINE="${ENGINE:?Set ENGINE to the verified Rustify source directory}"
 ARCH="${ARCH:-universal}"
 BIN="${1:-$ROOT/dist/mac/spotyrust}"
 CLI="${2:-$ROOT/dist/mac/rustify-cli}"
@@ -20,18 +21,13 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 install -m 755 "$BIN" "$APP/Contents/MacOS/spotyrust"
 install -m 755 "$CLI" "$APP/Contents/MacOS/rustify-cli"
-if [[ -n "${STUDIO_BIN:-}" ]]; then
-    install -m 755 "$STUDIO_BIN" "$APP/Contents/MacOS/spotyrust-studio"
-    install -m 644 "$STUDIO_ROOT/LICENSE" "$APP/Contents/Resources/Rustify-LICENSE"
-    install -m 644 "$STUDIO_ROOT/crates/rustify-core/src/readings/data/NOTICE.md" "$APP/Contents/Resources/Reading-NOTICE.md"
-    install -m 644 "$ROOT/STUDIO.md" "$APP/Contents/Resources/STUDIO.md"
-fi
-install -m 644 "$ROOT/crates/rustify/src/align.py" "$APP/Contents/Resources/align.py"
+install -m 644 "$ENGINE/crates/rustify-core/src/readings/data/NOTICE.md" "$APP/Contents/Resources/Reading-NOTICE.md"
+install -m 644 "$ENGINE/crates/rustify/src/align.py" "$APP/Contents/Resources/align.py"
 install -m 644 "$ROOT/assets/spotyrust.icns" "$APP/Contents/Resources/spotyrust.icns"
 install -m 644 "$ROOT/README.md" "$APP/Contents/Resources/README.md" 2>/dev/null || true
 
-cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
-cp "$ROOT/crates/rustify-core/src/playplay/data/NOTICE.md" "$APP/Contents/Resources/NOTICE.md"
+cp "$ENGINE/LICENSE" "$APP/Contents/Resources/LICENSE"
+cp "$ENGINE/crates/rustify-core/src/playplay/data/NOTICE.md" "$APP/Contents/Resources/NOTICE.md"
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -80,7 +76,6 @@ if command -v codesign >/dev/null 2>&1; then
     # Developer ID. For public distribution without Gatekeeper warnings,
     # sign with a Developer ID and notarize the DMG.
     codesign --force --sign - --timestamp=none "$APP/Contents/MacOS/rustify-cli"
-    if [[ -n "${STUDIO_BIN:-}" ]]; then codesign --force --sign - --timestamp=none "$APP/Contents/MacOS/spotyrust-studio"; fi
     codesign --force --sign - --timestamp=none "$APP"
 fi
 

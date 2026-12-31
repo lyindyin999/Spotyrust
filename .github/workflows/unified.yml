@@ -1,0 +1,72 @@
+name: Unified player
+on:
+  push:
+    branches: [main, 'architecture/**']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: unified-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  RUSTIFY_OWN_NAME: spotyrust
+  CARGO_PROFILE_TEST_DEBUG: '0'
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup default stable
+      - run: |
+          engine="$(bash scripts/prepare.sh)"
+          echo "ENGINE=$engine" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.ENGINE }} -> ${{ github.workspace }}/target
+          key: unified-${{ hashFiles('rustify.rev') }}
+      - run: APP_ONLY=0 bash Build.command
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unified-${{ matrix.runner }}
+          path: dist/macos/*.dmg
+          if-no-files-found: error
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      XDG_RUNTIME_DIR: /tmp/spotyrust-runtime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+          sudo apt-get update -qq
+          sudo apt-get install -y libasound2-dev libpulse-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libvulkan1 libssl-dev libdbus-1-dev
+          rustup default stable
+          engine="$(bash scripts/prepare.sh)"
+          echo "ENGINE=$engine" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.ENGINE }} -> target
+          key: unified-${{ hashFiles('rustify.rev') }}
+      - run: |
+          cd "$ENGINE"
+          cargo test --locked -p rustify-player --lib
+          cargo test --locked -p rustify-core lyrics
+          cargo test --locked -p rustify-audio mix
+          cargo test --locked -p rustify --features lab --bin Rustify -- profile:: alignment:: shell:: sung:: verse:: friends:: mix:: song_tempo::
+      - run: |
+          export RUSTIFY_FIXTURE="$RUNNER_TEMP/fixture" LAB_OUT="$RUNNER_TEMP/shots"
+          mkdir -p "$RUSTIFY_FIXTURE/art" "$LAB_OUT"
+          cp assets/spotyrust.png "$RUSTIFY_FIXTURE/art/water.jpg"
+          cd "$ENGINE"
+          cargo test --locked -p rustify --features lab --bin Rustify -- --ignored --test-threads=1 lab::walk::unified_layout_preserves_playback lab::walk::apple_lyrics_open lab::walk::lyrics_are_sung lab::walk::albums_can_mix_in_every_theme lab::walk::spotify_bar_tempo

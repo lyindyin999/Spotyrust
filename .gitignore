@@ -30,3 +30,5 @@ xcuserdata/
 credentials.json
 tokens.json
 .DS_Store?
+
+/.engine/

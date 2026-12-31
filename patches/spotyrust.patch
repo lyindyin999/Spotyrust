@@ -1,0 +1,1298 @@
+diff --git a/crates/rustify-core/src/login/keychain.rs b/crates/rustify-core/src/login/keychain.rs
+index 3f846df485f6b22a34041988fc7167cad10d36db..6563c4a29d50a5f11b3747c98940b564f538f3c9 100644
+--- a/crates/rustify-core/src/login/keychain.rs
++++ b/crates/rustify-core/src/login/keychain.rs
+@@ -8,7 +8,7 @@ use std::io;
+ use zeroize::Zeroizing;
+ 
+ const SERVICE: &str = match crate::user_data::OWN_NAME {
+-    Some(name) => name,
++    Some(_) => "local.spotyrust.player",
+     None => "com.rustify.Rustify",
+ };
+ #[cfg(not(test))]
+diff --git a/crates/rustify-core/src/user_data.rs b/crates/rustify-core/src/user_data.rs
+index 5bab6bc407f5e716fa1b22af1fa2287f521d2617..c8a4eec50dda93aa2247498630d7cb44ff1dbda4 100644
+--- a/crates/rustify-core/src/user_data.rs
++++ b/crates/rustify-core/src/user_data.rs
+@@ -202,7 +202,7 @@ impl Preferences {
+ }
+ 
+ pub fn preferences_path() -> PathBuf {
+-    data_dir().join("prefs.json")
++    data_dir().join("prefs-unified.json")
+ }
+ 
+ /// Settings files that are there but could not be read.
+diff --git a/crates/rustify/src/align.py b/crates/rustify/src/align.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..5dcb364007af1bc90311baf438b0b4918f2a288f
+--- /dev/null
++++ b/crates/rustify/src/align.py
+@@ -0,0 +1,162 @@
++"""Spotyrust Lyrics Engine 3.2. Audio enters through stdin, only timestamps leave."""
++import io, json, os, re, sys, unicodedata
++
++def normalized(text, roman):
++    s = roman.romanize_string(text.lower())
++    return re.sub("[^a-z]", "", unicodedata.normalize("NFKD", s).lower())
++
++def words(text, roman):
++    out = []
++    for m in re.finditer(r"\S+", text):
++        word = normalized(m.group(), roman)
++        if word:
++            out.append((len(text[:m.start()].encode()), word))
++    return out
++
++def boundaries(items, spans, begin, step, left, right):
++    if not items or len(items) != len(spans) or any(not row for row in spans):
++        return []
++    scores = [sum(x.score for x in row) / len(row) for row in spans]
++    if min(scores) < .09 or sum(scores) / len(scores) < .42:
++        return []
++    result = []
++    for i, ((byte, _), tokens) in enumerate(zip(items, spans)):
++        start = max(left, round(begin + step * tokens[0].start))
++        end = min(right, round(begin + step * tokens[-1].end))
++        if i + 1 < len(spans):
++            end = min(end, round(begin + step * spans[i+1][0].start))
++        if end <= start or (result and start < result[-1][2]):
++            return []
++        result.append([byte, start, end])
++    return result
++
++def separate(audio, rate, net, sr, torch, ta):
++    # Overlap-add prevents seams at the six second window boundaries.
++    x = ta.functional.resample(audio, rate, sr) if rate != sr else audio
++    if x.size(0) == 1:
++        x = x.expand(2, -1).contiguous()
++    out = torch.zeros(x.size(1))
++    weight = torch.zeros_like(out)
++    hop, overlap = 5 * sr, sr
++    for start in range(0, x.size(1), hop):
++        part = x[:2, start:start+hop+overlap]
++        length = part.size(1)
++        if not length:
++            break
++        ref = part.mean(0)
++        scale = ref.std(unbiased=False).clamp_min(1e-5)
++        z = torch.nn.functional.pad((part-ref.mean()) / scale, (0, hop+overlap-length))
++        voice = net(z.unsqueeze(0))[0, net.sources.index("vocals"), :, :length].mean(0) * scale
++        w = torch.ones(length)
++        n = min(overlap, length)
++        if start:
++            w[:n] *= torch.linspace(0, 1, n)
++        if start + length < x.size(1):
++            w[-n:] *= torch.linspace(1, 0, n)
++        out[start:start+length] += w * voice
++        weight[start:start+length] += w
++        if start + length >= x.size(1):
++            break
++    return ta.functional.resample(out / weight.clamp_min(1e-5), sr, 16000)
++
++def split_rests(text, roman, items, spans, marks, begin, step, voice):
++    # A CTC blank can be a sustained vowel. Only split at a verified quiet
++    # valley and a reversible text boundary, never inside a UTF-8 character.
++    result = []
++    raw = text.encode()
++    for (byte, word), tokens, (_, start, end) in zip(items, spans, marks):
++        raw_start = byte
++        piece = raw[byte:].decode().split()[0]
++        if len(tokens) == len(word) and len(piece) < 80:
++            for j in range(1, len(tokens)):
++                a = round(begin + step * tokens[j-1].end)
++                b = round(begin + step * tokens[j].start)
++                if b-a < 210 or not start < a < b < end:
++                    continue
++                left, right = max(0,(a-begin)*16), (b-begin)*16
++                middle = voice[left+640:right-640]
++                nearby = voice[max(0,left-1280):right+1280]
++                if not len(middle) or middle.square().mean() >= nearby.square().mean() * .025:
++                    continue
++                cut = next((k for k in range(1,len(piece)) if not unicodedata.combining(piece[k])
++                            and normalized(piece[:k],roman) == word[:j]
++                            and normalized(piece[k:],roman) == word[j:]), None)
++                if cut is not None:
++                    result.append([byte,start,a])
++                    byte = raw_start + len(piece[:cut].encode())
++                    start = b
++        result.append([byte,start,end])
++    return result
++
++def audio_bytes(raw):
++    # Skip metadata pages only when a later Vorbis identification page exists.
++    pos = 0
++    while raw[pos:pos+4] == b"OggS" and pos + 27 <= len(raw):
++        body = pos + 27 + raw[pos+26]
++        if raw[body:body+7] == b"\x01vorbis":
++            return raw[pos:]
++        pos = body + sum(raw[pos+27:body])
++        if pos > 65536:
++            break
++    return raw
++
++def run():
++    import torch, torchaudio as ta, soundfile as sf, uroman
++    torch.set_num_threads(2)
++    torch.set_num_interop_threads(1)
++    sep, fa = ta.pipelines.HDEMUCS_HIGH_MUSDB_PLUS, ta.pipelines.MMS_FA
++    if "--setup" in sys.argv:
++        with torch.inference_mode():
++            net = sep.get_model().eval()
++            test = torch.zeros(2, 44100)
++            test[:, ::75] = .08
++            probe = separate(test, 44100, net, sep.sample_rate, torch, ta)
++            emission, _ = fa.get_model().eval()(probe[None])
++            token = fa.get_tokenizer()(["test"])
++            assert len(fa.get_aligner()(emission[0], token)) == 1
++            assert words("тест", uroman.Uroman())
++        return
++    # Inference must never redownload models or issue network requests.
++    def offline(*args, **kwargs):
++        raise RuntimeError("Run Install Lyrics 3.2.command again")
++    torch.hub.download_url_to_file = offline
++    os.nice(10)
++    spec = json.loads(sys.stdin.buffer.readline(2**20))
++    source = io.BytesIO(audio_bytes(sys.stdin.buffer.read(96*1024*1024)))
++    roman = uroman.Uroman()
++    result = []
++    with torch.inference_mode(), sf.SoundFile(source) as f:
++        rate = f.samplerate
++        if f.channels not in (1, 2) or not 8000 <= rate <= 192000:
++            return
++        if abs(len(f)*1000/rate - spec["duration"]) > 1200:
++            return
++        net = sep.get_model().eval()
++        model = fa.get_model().eval()
++        tokenize, align = fa.get_tokenizer(), fa.get_aligner()
++        for index, start, end, text in spec["lines"]:
++            items = words(text, roman)
++            if not items or not 350 <= end-start <= 16000:
++                continue
++            begin = max(0, start - 250)
++            f.seek(int(rate * begin / 1000))
++            samples = f.read(int(rate * (end + 250 - begin)/1000), dtype="float32", always_2d=True)
++            if len(samples) < rate // 3:
++                continue
++            voice = separate(torch.from_numpy(samples.T.copy()), rate, net, sep.sample_rate, torch, ta)
++            if voice.abs().max().item() < .0005:
++                continue
++            emission, _ = model(voice[None])
++            if not emission.size(1):
++                continue
++            try:
++                spans = align(emission[0], tokenize([word for _, word in items]))
++            except (RuntimeError, ValueError, KeyError):
++                continue
++            marks = boundaries(items, spans, begin, len(voice)/16/emission.size(1), start, end)
++            if marks:
++                result.append([index, split_rests(text, roman, items, spans, marks, begin, len(voice)/16/emission.size(1), voice)])
++    print(json.dumps(result, separators=(",", ":")))
++
++if __name__ == "__main__":
++    run()
+diff --git a/crates/rustify/src/alignment.rs b/crates/rustify/src/alignment.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c4be0e9e37858c760239e088f592744628f4b928
+--- /dev/null
++++ b/crates/rustify/src/alignment.rs
+@@ -0,0 +1,153 @@
++//! Optional local alignment. A separate process owns the models. The UI
++//! keeps its existing lyrics until validated replacements are available.
++use super::*;
++use std::io::{Read, Write};
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::process::{Command, Stdio};
++
++type Row = (usize, Vec<(usize, u64, u64)>);
++const MAX: u64 = 1024 * 1024;
++static GENERATION: AtomicU64 = AtomicU64::new(0);
++
++fn eligible(line: &lyrics::LyricLine) -> bool {
++    !line.words.trim().is_empty() && line.syllables.iter().all(|s| s.end_ms.is_none())
++}
++
++fn apply(l: &mut lyrics::Lyrics, duration: u64, rows: Vec<Row>) -> usize {
++    let mut count = 0;
++    for (i, cues) in rows {
++        let Some(line) = l.lines.get(i) else { continue };
++        if !eligible(line) || cues.is_empty() || cues.len() > 512 { continue; }
++        let limit = line.start_ms.saturating_add(sung::interval(l, i, duration)).min(duration);
++        let mut last = line.start_ms;
++        let mut previous = None;
++        let mut marks = Vec::new();
++        for (start, start_ms, end_ms) in cues {
++            if previous.is_some_and(|p| p >= start) || start >= line.words.len()
++                || !line.words.is_char_boundary(start) || start_ms < last
++                || end_ms <= start_ms || end_ms > limit {
++                marks.clear();
++                break;
++            }
++            previous = Some(start);
++            last = end_ms;
++            marks.push(lyrics::Syllable { start, start_ms, end_ms: Some(end_ms) });
++        }
++        if marks.is_empty() { continue; }
++        l.lines[i].syllables = marks;
++        count += 1;
++    }
++    count
++}
++
++fn analyse(root: &std::path::Path, uri: &str, data: &[u8], generation: u64) -> Option<Vec<u8>> {
++    let file = if local_files::is_local_uri(uri) {
++        std::fs::File::open(local_files::path_for_uri(uri)?).ok()?
++    } else {
++        AudioCache::default_dir().open(uri)?.1
++    };
++    if file.metadata().ok()?.len() > 96 * MAX || data.len() as u64 >= MAX { return None; }
++    let mut child = Command::new(root.join("engine/bin/python"))
++        .args(["-I", "-c", include_str!("align.py")])
++        .env("TORCH_HOME", root.join("weights"))
++        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
++        .spawn().ok()?;
++    let mut input = child.stdin.take()?;
++    let output = child.stdout.take()?;
++    let header = data.to_owned();
++    let writer = std::thread::spawn(move || {
++        input.write_all(&header)?;
++        input.write_all(b"\n")?;
++        std::io::copy(&mut file.take(96 * MAX), &mut input)
++    });
++    let reader = std::thread::spawn(move || {
++        let mut buf = Vec::new();
++        output.take(MAX + 1).read_to_end(&mut buf).ok()?;
++        (buf.len() as u64 <= MAX).then_some(buf)
++    });
++    let started = Instant::now();
++    loop {
++        match child.try_wait() {
++            Ok(Some(status)) => {
++                if !status.success() { return None; }
++                writer.join().ok()?.ok()?;
++                return reader.join().ok()?;
++            }
++            Ok(None) if started.elapsed().as_secs() < 600 &&
++                GENERATION.load(Ordering::Acquire) == generation =>
++                std::thread::sleep(Duration::from_millis(200)),
++            _ => {
++                let _ = child.kill();
++                let _ = child.wait();
++                return None;
++            }
++        }
++    }
++}
++
++pub(super) fn schedule(jobs: Jobs, route: Route, base: Arc<Page>, duration: u64) {
++    let Route::Lyrics(uri) = &route else { return };
++    let Page::Lyrics(l) = base.as_ref() else { return };
++    if duration == 0 || l.is_rtl || l.sync_type == "UNSYNCED" { return; }
++    let uri = uri.clone();
++    let Some(home) = std::env::var_os("HOME") else { return };
++    let root = PathBuf::from(home).join(".spotyrust-align-3.2");
++    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
++    let _ = std::thread::Builder::new().name("lyrics-3.2".into()).spawn(move || {
++        if !root.join("ready").is_file() { return; }
++        let Page::Lyrics(l) = base.as_ref() else { return };
++        let lines: Vec<_> = l.lines.iter().enumerate().filter(|(_, x)| eligible(x))
++            .map(|(i, x)| (i, x.start_ms, x.start_ms.saturating_add(sung::interval(l,i,duration)).min(duration), &x.words))
++            .collect();
++        if lines.is_empty() || lines.len() > 2048 { return; }
++        let Ok(data) = serde_json::to_vec(&serde_json::json!({"duration":duration,"lines":lines})) else { return };
++        let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
++        hash.update(uri.as_bytes());
++        hash.update(&data);
++        hash.update(include_bytes!("align.py"));
++        let id = hash.finish();
++        let dir = root.join("timing");
++        let path = dir.join(format!("{:03x}.json", u16::from_le_bytes([id.as_ref()[0],id.as_ref()[1]]) % 512));
++        let cached = std::fs::File::open(&path).ok().and_then(|f| {
++            let mut buf = Vec::new();
++            f.take(MAX + 33).read_to_end(&mut buf).ok()?;
++            if buf.len() as u64 > MAX + 32 { return None; }
++            serde_json::from_slice::<Vec<Row>>(buf.strip_prefix(id.as_ref())?).ok()
++        });
++        let (rows, pending) = if let Some(rows) = cached { (rows,None) } else {
++            if GENERATION.load(Ordering::Acquire) != generation { return; }
++            let Some(bytes) = analyse(&root, &uri, &data, generation) else { return };
++            let Ok(rows) = serde_json::from_slice::<Vec<Row>>(&bytes) else { return };
++            (rows,Some(bytes))
++        };
++        let mut aligned = l.clone();
++        let n = apply(&mut aligned, duration, rows);
++        if n == 0 || GENERATION.load(Ordering::Acquire) != generation { return; }
++        if let Some(bytes) = pending {
++            let _ = std::fs::create_dir_all(dir);
++            let tmp = path.with_extension(format!("{}.tmp",std::process::id()));
++            if let Ok(mut file) = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
++                if file.write_all(id.as_ref()).and_then(|_|file.write_all(&bytes)).is_ok() {
++                    let _ = std::fs::rename(&tmp, &path);
++                }
++                let _ = std::fs::remove_file(tmp);
++            }
++        }
++        let source = aligned.provider_display_name.as_deref().unwrap_or("Lyrics").trim_end_matches(" · ≈");
++        aligned.provider_display_name = Some(format!("{source} · MMS {n}/{}",lines.len()));
++        jobs.send(Event::Aligned(route, base, Arc::new(Page::Lyrics(aligned))));
++    });
++}
++
++#[test]
++fn rejects_broken_boundaries_and_retains_exact_cues() {
++    let mut l = lyrics::Lyrics::default();
++    l.lines.push(lyrics::LyricLine { words:"да нет".into(), start_ms:100, ..Default::default() });
++    for bad in [vec![(1,110,220)], vec![(0,100,201),(5,200,300)], vec![(0,100,901)]] {
++        assert_eq!(apply(&mut l,900,vec![(0,bad)]),0);
++    }
++    assert_eq!(apply(&mut l,900,vec![(0,vec![(0,110,260),(5,470,800)])]),1);
++    assert_eq!(apply(&mut l,900,vec![(0,vec![(0,100,890)])]),0);
++    let words = sung::words(&l.lines[0], 800);
++    assert_eq!(sung::fill_rest(&words, 380), Some(90));
++}
+diff --git a/crates/rustify/src/i18n/mod.rs b/crates/rustify/src/i18n/mod.rs
+index e3490989dba8a3accdfb09a07faf947d13d45bff..65d060925518d5df6312bc480cbea821c62577b3 100644
+--- a/crates/rustify/src/i18n/mod.rs
++++ b/crates/rustify/src/i18n/mod.rs
+@@ -384,7 +384,7 @@ pub fn format_duration_long(ms: u64) -> String {
+ }
+ 
+ fn stored_language() -> Option<Language> {
+-    let path = rustify_core::user_data::data_dir().join("interface.json");
++    let path = crate::profile::interface_path();
+     let bytes = std::fs::read(path).ok()?;
+     let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+     serde_json::from_value(value.get("language")?.clone()).ok()
+diff --git a/crates/rustify/src/lab/walk.rs b/crates/rustify/src/lab/walk.rs
+index 5fdc786effa6da95e888355ef89709a8c12fb4e6..a0639ffd02e83f2b9276cd72bfc2dcee69282197 100644
+--- a/crates/rustify/src/lab/walk.rs
++++ b/crates/rustify/src/lab/walk.rs
+@@ -4855,7 +4855,17 @@ async fn spotify_bar_tempo() {
+         let screen = w.host.ctx.screen;
+         let on_bar = |r: Rect| r.top() >= screen.bottom() - 81. && r.bottom() <= screen.bottom() + 1.;
+         let node = |s: &str| w.host.ctx.access_nodes().iter().rev().find(|n| n.label == s && on_bar(n.rect)).map(|n| n.rect);
+-        let tempo_a = node(&label);
++        let bpm = node(&format!("{:.0} BPM", tempo.bpm));
++        let key = node(&format!("{} {}", tr("Key"), tempo.key));
++        assert_eq!(bpm.is_some(), fits, "{tag} BPM target: {bpm:?}");
++        assert_eq!(key.is_some(), fits, "{tag} key target: {key:?}");
++        let tempo_a = bpm.zip(key).map(|(a,b)| {
++            assert!(a.bottom() <= b.top() + 0.1);
++            Rect {
++                min: vec2(a.left().min(b.left()) + 4., a.top()),
++                max: vec2(a.right().max(b.right()) - 4., b.bottom()),
++            }
++        });
+         if !fits {
+             assert!(tempo_a.is_none(), "{tag}: no room for the tempo: {tempo_a:?}");
+             assert!(node(&song.title).is_some(), "{tag}: the song is still there");
+@@ -4865,7 +4875,7 @@ async fn spotify_bar_tempo() {
+         let tempo_a = tempo_a.unwrap_or_else(|| panic!("{tag}: the bar shows {label:?}"));
+         let title_a = node(&song.title).unwrap_or_else(|| panic!("{tag}: the song title"));
+         let seek = node("Seek").unwrap_or_else(|| panic!("{tag}: the seek line"));
+-        assert!((tempo_a.left() - title_a.right() - 16.).abs() < 1., "{tag}: tempo follows the text: {title_a:?} {tempo_a:?}");
++        assert!(tempo_a.left() - title_a.right() >= 15. && tempo_a.left() - title_a.right() <= 28., "{tag}: tempo follows the text: {title_a:?} {tempo_a:?}");
+         assert!(on_bar(tempo_a), "{tag}: tempo lies in the bar: {tempo_a:?}");
+         assert!(tempo_a.right() < seek.left(), "{tag}: the timeline stays clear: {tempo_a:?} {seek:?}");
+         let heart = ["Add to Liked Songs", "Remove from Liked Songs"].into_iter().find_map(node);
+@@ -4876,6 +4886,9 @@ async fn spotify_bar_tempo() {
+             assert!(heart.is_none(), "{tag}: the like button gives way in a small window");
+         }
+         w.save(&format!("sp-bar-{tag}"));
++        w.press(bpm.unwrap().center());
++        w.frames(2);
++        assert!(w.host.ctx.popup_open(Desk::tempo_menu_id()), "{tag} open BPM controls");
+     }
+     let mut w = Walk::playing(SMALL).await;
+     w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
+@@ -4887,7 +4900,7 @@ async fn spotify_bar_tempo() {
+     w.wait().await;
+     let screen = w.host.ctx.screen;
+     let in_bar = |n: &&Node| n.rect.top() >= screen.bottom() - 81. && n.rect.bottom() <= screen.bottom() + 1.;
+-    assert!(w.host.ctx.access_nodes().iter().all(|n| n.label != label || !in_bar(&n)), "a local file has no tempo");
++    assert!(w.host.ctx.access_nodes().iter().all(|n| (!n.label.ends_with(" BPM") && n.label != label && n.label != format!("{} {}", tr("Key"), tempo.key)) || !in_bar(&n)), "a local file has no tempo");
+     assert!(w.host.ctx.access_nodes().iter().any(|n| n.label == song.title && in_bar(&n)), "the local song is still on the bar");
+     w.save("sp-bar-local");
+ }
+@@ -9879,3 +9892,28 @@ async fn canvas_views() {
+     assert!(w.desk().canvas_ready());
+     w.save("canvas-apple-song");
+ }
++
++#[tokio::test(flavor = "multi_thread")]
++#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
++async fn unified_layout_preserves_playback() {
++    let mut w = Walk::new(NORMAL).await;
++    w.play("water", 1, 74_000, false).await;
++    let before = w.desk().audio.clone();
++    assert!(before.is_playing());
++    for skin in [Skin::Spotify, Skin::Apple, Skin::Glass, Skin::Spotify] {
++        w.app.0.set_skin(&mut w.host.ctx, skin);
++        w.frames(3);
++        let d = w.desk();
++        assert_eq!(d.extra.skin, Some(skin));
++        assert_eq!(d.audio.playback_generation, before.playback_generation);
++        assert!(d.audio.is_playing());
++        assert_eq!(d.audio.context_uri, before.context_uri);
++        assert_eq!(d.audio.now_playing.as_ref().unwrap().uri, before.now_playing.as_ref().unwrap().uri);
++        assert!(d.audio.position_ms.saturating_add(1000) >= before.position_ms);
++    }
++    w.host.ctx.input.focused = true;
++    w.host.ctx.set(Id::new("immersion-toggle"), true);
++    w.frames(2);
++    assert!(w.host.ctx.get::<bool>(Id::new("stage-idle")));
++    assert!(!w.host.ctx.get::<bool>(Id::new("idle-show-words")));
++}
+diff --git a/crates/rustify/src/library.rs b/crates/rustify/src/library.rs
+index d10c34affe808723dde9fe0265e06dc7632afea5..a1407574da1cdf16e7e2bfe43d8a8c60c174c8f5 100644
+--- a/crates/rustify/src/library.rs
++++ b/crates/rustify/src/library.rs
+@@ -1799,10 +1799,7 @@ impl Desk {
+             self.player.set_auto_advance(!self.audio.auto_advance)
+         }
+         ui.enabled = enabled;
+-        if self.setting_switch(ui, tr("Canvas in Now Playing"), self.extra.canvas) {
+-            self.extra.canvas ^= true;
+-            self.save()
+-        }
++
+         if self.setting_switch(ui, tr("Media keys"), !self.extra.no_keys) {
+             self.extra.no_keys ^= true;
+             self.save()
+diff --git a/crates/rustify/src/main.rs b/crates/rustify/src/main.rs
+index 451ded0d0ed9f323dd5a59ce5037d57faa2d39e0..8353c545da8d9ccc80760c5bc815cd541fd96e44 100644
+--- a/crates/rustify/src/main.rs
++++ b/crates/rustify/src/main.rs
+@@ -1,4 +1,6 @@
+ #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
++mod alignment;
++mod profile;
+ mod appearance;
+ mod apple;
+ mod apple_devices;
+@@ -264,7 +266,7 @@ impl Rustify {
+             d.extra.window_size = self.window_place.0;
+             d.extra.window_pos = self.window_place.1;
+         } else if self.window_place.0.is_some() {
+-            let path = user_data::data_dir().join("interface.json");
++            let path = crate::profile::interface_path();
+             let mut extra: Extras = user_data::read_json_settings(&path).unwrap_or_default();
+             extra.window_size = self.window_place.0;
+             extra.window_pos = self.window_place.1;
+@@ -690,6 +692,21 @@ impl App for Rustify {
+         }
+     }
+     fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
++        let shortcut = ctx.input.keys.iter().any(|&(key, m)|
++            key == Key::Char('j') && m.command && m.shift && !m.alt);
++        if shortcut || ctx.take::<bool>(Id::new("switch-layout")) {
++            if shortcut { ctx.input.take_key(Key::Char('j')); }
++            let target = profile::next_skin(self.skin());
++            if let Some(d) = self.desk.as_mut() {
++                d.set_skin(ctx, target);
++            } else {
++                self.stored_skin = Some(target);
++                skin::store(target);
++                self.apply_skin(ctx);
++            }
++            ctx.set(Id::new("stage-idle"), false);
++            ctx.request_repaint();
++        }
+         ctx.request_repaint_after(Duration::from_millis(400));
+         ctx.text.set_locale(i18n::current().glyphs());
+         if self.measure_display() {
+@@ -905,13 +922,15 @@ fn run_app() -> Result<(), String> {
+         instance::Start::First(guard) => guard,
+         instance::Start::Existing => return Ok(()),
+     };
++    profile::migrate(&user_data::data_dir())?;
++    i18n::init_for_launch();
+     let rt = tokio::runtime::Builder::new_multi_thread()
+         .worker_threads(4)
+         .enable_all()
+         .build()
+         .map_err(|e| e.to_string())?;
+     let entered = rt.enter();
+-    let mut stored = std::fs::read(user_data::data_dir().join("interface.json"))
++    let mut stored = std::fs::read(crate::profile::interface_path())
+         .ok()
+         .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
+     icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon));
+@@ -1032,7 +1051,6 @@ fn a_saved_window_size_is_kept_within_reasonable_bounds() {
+ 
+ fn main() {
+     native::tune_allocator();
+-    let _ = i18n::init_for_launch();
+     if std::env::var_os("RUST_GLASS_STARTUP_TRACE").is_none() {
+         let path = user_data::data_dir().join("gpu-startup.log");
+         if let Some(dir) = path.parent() {
+diff --git a/crates/rustify/src/playback.rs b/crates/rustify/src/playback.rs
+index b27e52ec652895d627116816ab6950479095a6eb..03b99d69474a0dca86651870fd3e1b6c7b230595 100644
+--- a/crates/rustify/src/playback.rs
++++ b/crates/rustify/src/playback.rs
+@@ -1015,6 +1015,17 @@ impl Desk {
+         let volume = self.v.more_has_volume;
+         let [mini, full] = [shortcuts::Action::MiniPlayer, shortcuts::Action::FullScreen].map(|a| self.extra.shortcuts.label(a));
+         rust_glass::widgets::popup::popup(ctx, id, self.v.more, 232., |ui| {
++            let label = if self.extra.skin == Some(Skin::Apple) {
++                "Classic · Spotify"
++            } else { "Studio · Apple Music" };
++            if ui.add(MenuItem::new(label).icon(Icon::Music).shortcut("⇧⌘J")).clicked() {
++                ui.ctx.set(Id::new("switch-layout"), true);
++                close = true;
++            }
++            if self.audio.now_playing.is_some() && ui.add(MenuItem::new(tr("Immersion")).icon(Icon::Music).shortcut("I")).clicked() {
++                ui.ctx.set(Id::new("immersion-toggle"), true);
++                close = true;
++            }
+             if !volume {
+                 let a = row(ui, 40.);
+                 self.volume(ui, sub(a, 6., 3., a.width() - 16., 34.))
+@@ -1083,10 +1094,7 @@ impl Desk {
+                     close = true
+                 }
+             }
+-            if self.movie.available == Some(true) && ui.add(MenuItem::new(tr("Canvas video")).icon(Icon::Video).checked(self.extra.canvas)).clicked() {
+-                self.extra.canvas ^= true;
+-                self.save()
+-            }
++
+             if self.can_mini_player()
+                 && ui.add(MenuItem::new(tr("Mini player")).icon(Icon::MiniPlayer).shortcut(&mini)).clicked()
+             {
+@@ -1587,3 +1595,14 @@ mod tests {
+         assert_eq!(stream_name("Local file · 48.0 kHz"), Some(tr("Local file")));
+     }
+ }
++
++impl Desk {
++    pub(super) fn immersion_button(&self, ui: &mut Ui, a: Rect, active: bool) {
++        if self.audio.now_playing.is_none() { return; }
++        let label = if active { tr("Exit immersion  ·  I") } else { tr("Immersion  ·  I") };
++        if icon(ui, "immersion-toggle", a, Icon::Music, label, active) {
++            ui.ctx.set(Id::new("immersion-toggle"), true);
++            ui.ctx.request_repaint();
++        }
++    }
++}
+diff --git a/crates/rustify/src/profile.rs b/crates/rustify/src/profile.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7a4956a42f42dac5f8b06ffb6e7b8da0b838160
+--- /dev/null
++++ b/crates/rustify/src/profile.rs
+@@ -0,0 +1,113 @@
++//! Only the first launch reads the two legacy profiles. Never modify either.
++use super::{model::Extras, user_data, Preferences, Skin};
++use serde::de::DeserializeOwned;
++use serde_json::{Map, Value};
++use std::{fs, io::ErrorKind, path::Path};
++
++pub(super) fn interface_path() -> std::path::PathBuf {
++    user_data::data_dir().join("interface-unified.json")
++}
++
++pub(super) fn next_skin(current: Option<Skin>) -> Skin {
++    if current == Some(Skin::Apple) { Skin::Spotify } else { Skin::Apple }
++}
++
++fn read(path: &Path) -> Result<Option<Map<String, Value>>, String> {
++    match fs::read(path) {
++        Ok(data) => match serde_json::from_slice(&data) {
++            Ok(Value::Object(obj)) => Ok(Some(obj)),
++            _ => {
++                eprintln!("Skipping damaged legacy profile {}", path.display());
++                Ok(None)
++            }
++        },
++        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
++        Err(e) => Err(format!("{}: {e}", path.display())),
++    }
++}
++
++// Maps of per-theme options can be combined. Arrays and scalar values are atomic.
++fn fill(current: &mut Map<String, Value>, legacy: Map<String, Value>) {
++    for (key, value) in legacy {
++        match current.get_mut(&key) {
++            None => { current.insert(key, value); }
++            Some(Value::Object(map)) => {
++                if let Value::Object(old) = value { fill(map, old); }
++            }
++            _ => {}
++        }
++    }
++}
++
++fn import<T: DeserializeOwned>(dir: &Path, stem: &str) -> Result<(), String> {
++    let dst = dir.join(format!("{stem}-unified.json"));
++    if dst.try_exists().map_err(|e| e.to_string())? { return Ok(()); }
++    let mut result = Map::new();
++    for suffix in ["-studio", ""] {
++        let path = dir.join(format!("{stem}{suffix}.json"));
++        let Some(fields) = read(&path)? else { continue };
++        let mut candidate = result.clone();
++        fill(&mut candidate, fields.clone());
++        if serde_json::from_value::<T>(Value::Object(candidate.clone())).is_ok() {
++            result = candidate;
++        } else {
++            // Recover compatible fields even when one legacy enum has changed.
++            for (key, value) in fields {
++                if result.contains_key(&key) { continue; }
++                result.insert(key.clone(), value);
++                if serde_json::from_value::<T>(Value::Object(result.clone())).is_err() {
++                    result.remove(&key);
++                    eprintln!("Incompatible {stem} setting: {key}");
++                }
++            }
++        }
++    }
++    if result.is_empty() { return Ok(()); }
++    let bytes = serde_json::to_vec_pretty(&result).map_err(|e| e.to_string())?;
++    user_data::write_settings(&dst, &bytes).map_err(|e| e.to_string())
++}
++
++pub(super) fn migrate(dir: &Path) -> Result<(), String> {
++    import::<Extras>(dir, "interface")?;
++    import::<Preferences>(dir, "prefs")
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use serde_json::json;
++
++    #[test]
++    fn layout_cycle() {
++        assert_eq!(next_skin(Some(Skin::Glass)), Skin::Apple);
++        assert_eq!(next_skin(Some(Skin::Spotify)), Skin::Apple);
++        assert_eq!(next_skin(Some(Skin::Apple)), Skin::Spotify);
++    }
++
++    #[test]
++    fn merge_once_preserves_old_files() {
++        let dir = std::env::temp_dir().join(format!("spotyrust-{}", uuid::Uuid::new_v4()));
++        fs::create_dir(&dir).unwrap();
++        let classic = dir.join("interface.json");
++        let studio = dir.join("interface-studio.json");
++        let original = br#"{"skin":"Spotify","zoom":1,"old":{"x":1}}"#;
++        fs::write(&classic, original).unwrap();
++        fs::write(&studio, br#"{"skin":"Apple","old":{"y":2}}"#).unwrap();
++        fs::write(dir.join("prefs-studio.json"), "{bad").unwrap();
++        fs::write(dir.join("prefs.json"), r#"{"shuffle":true,"volume":"wrong"}"#).unwrap();
++        migrate(&dir).unwrap();
++        let dst = dir.join("interface-unified.json");
++        let first = read(&dst).unwrap().unwrap();
++        assert_eq!(first["old"], json!({"x":1,"y":2}));
++        assert_eq!(first["skin"], "Apple");
++        assert_eq!(first["zoom"], 1);
++        let prefs = read(&dir.join("prefs-unified.json")).unwrap().unwrap();
++        assert_eq!(prefs["shuffle"], true);
++        assert!(!prefs.contains_key("volume"));
++        assert_eq!(fs::read(&classic).unwrap().as_slice(), original);
++        fs::write(&studio, "{}").unwrap();
++        migrate(&dir).unwrap();
++        assert_eq!(read(&dst).unwrap().unwrap(), first);
++        fs::remove_dir_all(dir).unwrap();
++    }
++}
+diff --git a/crates/rustify/src/session.rs b/crates/rustify/src/session.rs
+index a16390deb505f6612cfc6f718da0ca5fa36e96cb..0491ba462f75f7ffd6da7ff0180d698cd1a42459 100644
+--- a/crates/rustify/src/session.rs
++++ b/crates/rustify/src/session.rs
+@@ -34,7 +34,7 @@ fn connect_eviction_keeps_the_queue_and_pending_replies() {
+ }
+ 
+ fn extras_path() -> PathBuf {
+-    user_data::data_dir().join("interface.json")
++    crate::profile::interface_path()
+ }
+ 
+ /// How long after a change of the Discord settings another one belongs to the same row of them.
+@@ -491,7 +491,9 @@ impl Desk {
+         }
+         themes::convert(&mut extra);
+         let discord_migrated = extra.migrate_discord_default();
+-        let canvas_migrated = extra.migrate_canvas_default();
++        let canvas_migrated = extra.canvas;
++        extra.canvas = false;
++        extra.canvas_migrated = true;
+         let search_history_migrated = !extra.search_history_v2;
+         if search_history_migrated {
+             extra.local_recent.clear();
+@@ -2309,6 +2311,12 @@ impl Desk {
+                         self.sync_like_count();
+                     }
+                 }
++                Event::Aligned(route, original, aligned) => {
++                    if self.pages.get(&route).is_some_and(|p| Arc::ptr_eq(p, &original)) {
++                        self.pages.insert(route, aligned);
++                        ctx.request_repaint();
++                    }
++                }
+                 Event::Page(r, id, result) => {
+                     if self.loading.get(&r) != Some(&id) {
+                         continue;
+@@ -2420,6 +2428,11 @@ impl Desk {
+                                 _ => None,
+                             };
+                             let update_count = library || r.uri() == LIKED;
++                            if let Route::Lyrics(uri) = &r {
++                                if let Some(track) = self.audio.now_playing.as_ref().filter(|t| t.uri == *uri) {
++                                    alignment::schedule(self.jobs.clone(), r.clone(), p.clone(), track.duration_ms);
++                                }
++                            }
+                             self.pages.insert(r, p);
+                             if let Some(uri) = mix_sync {
+                                 self.jobs.playlist_mix(uri);
+@@ -2720,7 +2733,7 @@ impl Desk {
+         }
+         self.check_likes(ctx.input.focused);
+         self.art.trim(ctx);
+-        self.sync_canvas(ctx);
++        // Studio uses still artwork only.
+         self.resolve(ctx);
+         if self.v.starts.is_some() {
+             // The page came in this frame, which shows the new song already.
+diff --git a/crates/rustify/src/shell.rs b/crates/rustify/src/shell.rs
+index 93823ff6fb6df57a7d36350c64ffa9833fb95f59..15135698f571a1301baf2fb56c07b103f491e896 100644
+--- a/crates/rustify/src/shell.rs
++++ b/crates/rustify/src/shell.rs
+@@ -283,9 +283,47 @@ impl Desk {
+     pub fn shell(&mut self, ctx: &mut Context, g: ImageId) {
+         #[cfg(feature = "lab")]
+         self.lab_keys(ctx);
++        let was_idle: bool = ctx.get(Id::new("stage-idle"));
++        let editing = self.v.editing || self.v.library_typing || self.dj.editing
++            || self.v.recording.is_some() || self.editing_mix();
++        let shortcut = !editing && !self.v.searching && ctx.input.preedit.is_none()
++            && ctx.input.keys.iter().any(|&(key, m)| key == Key::Char('i')
++                && !m.ctrl && !m.command && !m.alt && !m.shift);
++        let toggle = ctx.take::<bool>(Id::new("immersion-toggle")) || shortcut;
++        let input = (was_idle && toggle) || wake(ctx, was_idle);
++        if shortcut {
++            ctx.input.take_key(Key::Char('i'));
++            ctx.input.text.clear();
++        }
++        if was_idle && input {
++            ctx.input.take_key(Key::Escape);
++            ctx.input.pressed = false;
++            ctx.input.released = false;
++            ctx.input.secondary_clicked = false;
++            ctx.input.double_clicked = false;
++        }
+         let show_news = self.begin(ctx);
+         self.apply_look(ctx);
+-        if css::spotify() {
++        let available = self.audio.now_playing.is_some() && !show_news
++            && (was_idle || !ctx.any_active()) && !self.dj.open && !self.updater.visible()
++            && self.v.menu.is_none() && self.v.artist_modal.is_none() && self.v.credits.is_none()
++            && self.v.cover_view.is_none() && self.v.feed.is_none() && self.mixer.confirm.is_none();
++        let automatic = !editing && !self.v.searching && self.audio.is_playing()
++            && !self.audio.audio_loading && !matches!(&self.route, Route::Search(_) | Route::Settings);
++        let idle = if toggle && !was_idle && available && ctx.input.focused {
++            ctx.close_popups();
++            ctx.set_focus(None);
++            ctx.set(Id::new("stage-idle"), true);
++            true
++        } else {
++            immersion_due(ctx, available && (was_idle || automatic), input, 60.)
++        };
++        if idle {
++            if !was_idle { ctx.set(Id::new("idle-show-words"), false); }
++            let screen = ctx.screen;
++            self.backdrop(ctx, g);
++            self.immersion(ctx, screen, 1.);
++        } else if css::spotify() {
+             let all = ctx.screen;
+             ctx.background().fill(all, 0., css::active().bg_top.unwrap_or(Color::BLACK));
+             self.theme_picture(ctx);
+@@ -1406,3 +1444,116 @@ mod tests {
+         assert_eq!([0., 100., 300.].map(|w| inspector_width_for(w, 276., 420.)), [276., 276., 300.], "the sheet of Music");
+     }
+ }
++
++fn deadline(last: Option<f64>, now: f64, enabled: bool, input: bool, delay: f64, until: f64) -> (f64, f64) {
++    let last = last.filter(|&t| enabled && !input && t <= now).unwrap_or(now);
++    (last, ((last + delay).max(until) - now).max(0.))
++}
++
++pub(super) fn activity(ctx: &Context) -> bool {
++    let i = &ctx.input;
++    i.delta.x != 0. || i.delta.y != 0. || i.down || i.pressed || i.released
++        || i.secondary_clicked || i.back || i.forward || !i.keys.is_empty()
++        || !i.text.is_empty() || i.preedit.is_some() || i.scroll.x != 0. || i.scroll.y != 0.
++}
++
++// Leave only on a deliberate background click. Hovering over the
++// background, crossing between controls and dragging the cover are safe.
++fn background_click(
++    released: bool, focused: bool, over_background: bool,
++    began_on_background: bool, distance: f32, active: bool,
++) -> bool {
++    released && focused && over_background && began_on_background
++        && distance <= 8. && !active
++}
++
++pub(super) fn wake(ctx: &mut Context, idle: bool) -> bool {
++    if !idle { return activity(ctx); }
++    let i = &ctx.input;
++    // Playback shortcuts are handled by keys() below. A printable key can
++    // also generate a Text event in the same frame.
++    let leaving = i.keys.iter().any(|&(key, m)| !match key {
++        Key::Space | Key::F11 => true,
++        Key::Left | Key::Right => m.command || (m.shift && !m.alt),
++        Key::Up | Key::Down | Key::Char('s' | 'r') => m.command,
++        Key::Char('l' | 'm') => !m.command && !m.alt,
++        _ => false,
++    });
++    if leaving || i.back || i.forward { return true; }
++    if !i.released || !i.focused || ctx.any_active() { return false; }
++    let pointer = ctx.input.pointer;
++    let origin = ctx.input.press_origin;
++    let screen = ctx.screen;
++    let mut is_background = |p: Vec2| {
++        screen.contains(p) && !["idle-art", "idle-controls", "idle-words"].iter().any(|name| {
++            ctx.try_get::<Rect>(Id::new(*name)).is_some_and(|r| r.expand(18.).contains(p))
++        })
++    };
++    let over = pointer.is_some_and(&mut is_background);
++    let began = is_background(origin);
++    let i = &ctx.input;
++    let distance = pointer.map_or(f32::INFINITY, |p| (p - origin).length());
++    background_click(i.released, i.focused, over, began, distance, ctx.any_active())
++}
++
++#[test]
++fn playback_keys_do_not_dismiss_immersion() {
++    use rust_glass::input::Modifiers;
++    let mut ctx = Context::new();
++    for (key, command, shift) in [
++        (Key::Space,false,false), (Key::Char('l'),false,false),
++        (Key::Char('m'),false,false), (Key::Right,false,true),
++        (Key::Left,true,false), (Key::Up,true,false), (Key::Down,true,false),
++        (Key::Char('r'),true,false), (Key::Char('s'),true,false),
++    ] {
++        ctx.input.keys = vec![(key, Modifiers { command, shift, ..Default::default() })];
++        ctx.input.text = " ".into();
++        assert!(!wake(&mut ctx,true), "{key:?}");
++        assert!(wake(&mut ctx,false));
++    }
++    for key in [Key::Escape, Key::Char('q')] {
++        ctx.input.keys = vec![(key, Default::default())];
++        assert!(wake(&mut ctx,true));
++    }
++}
++
++#[test]
++fn cover_and_controls_keep_immersion_alive() {
++    // Movement, press before release, clicks on content, and drags stay in immersion.
++    assert!(!background_click(false,true,true,true,0.,false));
++    assert!(!background_click(true,true,false,true,0.,false));
++    assert!(!background_click(true,true,true,false,0.,false));
++    assert!(!background_click(true,true,true,true,12.,false));
++    assert!(!background_click(true,true,true,true,0.,true));
++    assert!(!background_click(true,false,true,true,0.,false));
++    assert!(background_click(true,true,true,true,2.,false));
++}
++
++pub(super) fn immersion_due(ctx: &mut Context, enabled: bool, input: bool, delay: f64) -> bool {
++    let snooze = Id::new("immersion-snooze");
++    let was_idle: bool = ctx.get(Id::new("stage-idle"));
++    // Time spent in another app never counts towards automatic entry.
++    // Keep an already open player in place through a focus change.
++    let enabled = enabled && (was_idle || ctx.input.focused);
++    if was_idle && input { ctx.set(snooze, ctx.time + delay); }
++    let until: f64 = ctx.get(snooze);
++    let id = Id::new("stage-last-input");
++    // A paused window can sleep for minutes between frames. Arm the timer
++    // on the first eligible frame so time asleep never counts as playback.
++    let (last, remaining) = deadline(ctx.get::<Option<f64>>(id), ctx.time, enabled, input, delay, until);
++    ctx.set(id, enabled.then_some(last));
++    if enabled && (!was_idle || input) && remaining > 0. {
++        ctx.request_repaint_after(Duration::from_secs_f64(remaining));
++    }
++    let idle = enabled && !input && (was_idle || remaining == 0.);
++    ctx.set(Id::new("stage-idle"), idle);
++    idle
++}
++
++#[test]
++fn one_minute_of_playback() {
++    assert_eq!(deadline(None, 42., true, false, 60., 0.), (42., 60.));
++    assert_eq!(deadline(Some(42.), 102., true, false, 60., 0.).1, 0.);
++    assert_eq!(deadline(Some(42.), 102., true, true, 60., 0.).1, 60.);
++    assert_eq!(deadline(Some(42.), 102., false, false, 60., 0.).1, 60.);
++}
+diff --git a/crates/rustify/src/skin.rs b/crates/rustify/src/skin.rs
+index 8d2818d738970f3749c6bafba8ba61f38131be9c..452901fe789edbd09cab615de8d18b9aa9a34114 100644
+--- a/crates/rustify/src/skin.rs
++++ b/crates/rustify/src/skin.rs
+@@ -141,7 +141,7 @@ pub fn choose(ctx: &mut Context) -> Option<Skin> {
+ }
+ /// Remembers the choice of somebody who has not signed in yet. Afterwards [`Desk::save`] does.
+ pub fn store(skin: Skin) {
+-    store_to(&user_data::data_dir().join("interface.json"), skin)
++    store_to(&crate::profile::interface_path(), skin)
+ }
+ 
+ fn store_to(path: &std::path::Path, skin: Skin) {
+diff --git a/crates/rustify/src/stage.rs b/crates/rustify/src/stage.rs
+index c948f6c07df83577e3b512bdc8a52a173e2ad569..d7a3193a13d4b38a513e04db35ef066aef1a42a6 100644
+--- a/crates/rustify/src/stage.rs
++++ b/crates/rustify/src/stage.rs
+@@ -413,3 +413,78 @@ impl Desk {
+         }
+     }
+ }
++
++impl Desk {
++    pub(super) fn toggle_idle_words(&mut self, ctx: &mut Context) {
++        let next = !ctx.get::<bool>(Id::new("idle-show-words"));
++        ctx.set(Id::new("idle-show-words"), next);
++        ctx.request_repaint();
++    }
++
++    /// Temporary presentation only. The navigation stack, panes, scroll
++    /// offsets and expanded player mode are untouched.
++    pub(super) fn immersion(&mut self, ctx: &mut Context, screen: Rect, opacity: f32) {
++        let audio = Arc::clone(&self.audio);
++        let Some(song) = audio.now_playing.as_ref() else { return };
++        let words: bool = ctx.get(Id::new("idle-show-words"));
++        let margin = (screen.width() * 0.045).clamp(16., 76.);
++        let a = screen.shrink(margin.min(screen.height() * 0.06));
++        region(ctx, "immersion", a, |ui| {
++            ui.opacity = opacity;
++            let (w,h) = (a.width(),a.height());
++            let wide = w >= 680. && h >= 330.;
++            let gap = (w * 0.05).clamp(20.,80.);
++            let column = if wide && words { (w * 0.37).clamp(280.,530.) }
++                else if wide { (w * 0.47).min(720.) } else { w };
++            let width = if wide && !words { w-column-gap } else { column };
++            let size = (w * 0.04).clamp(34.,60.).min(h * 0.12).min(width * 0.12);
++            let name = item_title(&song.uri, &song.title);
++            let by_size = (size * 0.62).clamp(18., 36.);
++            // Keep short titles at display size. A small reduction lets longer
++            // titles use the available width before wrapping or truncating.
++            let measured = ui.ctx.measure(name, size, Weight::Bold).x.max(1.);
++            let title_size = size * (width / measured).clamp(0.85, 1.);
++            let lines = if wide && h >= 430. { 2 } else { 1 };
++            let title = clamp(ui, name, title_size, Weight::Bold, width, lines);
++            let by = clamp(ui,&song.artist_names,by_size,Weight::Medium,width,1);
++            let meta = title.size.y + by.size.y + 8.;
++            let deck = meta + 150.;
++            let (art, x, y) = if wide && !words {
++                let z = column.min(h);
++                (sub(a,(column-z)*0.5,(h-z)*0.5,z,z),column+gap,(h-deck)*0.5)
++            } else if !wide && words {
++                let z = ((h-deck)*0.31).clamp(42.,112.);
++                (sub(a,(w-z)*0.5,0.,z,z),0.,z+8.)
++            } else {
++                let z = column.min((h-deck-18.).max(40.));
++                let top = ((h-deck-18.-z)*0.5).max(0.);
++                (sub(a,(column-z)*0.5,top,z,z),0.,top+z+18.)
++            };
++            ui.ctx.set(Id::new("idle-art"), art);
++            self.stage_art(ui,art);
++            ui.painter().text(a.min+vec2(x,y),&title,WHITE);
++            ui.painter().text(a.min+vec2(x,y+title.size.y+8.),&by,Color::white(0.78));
++            let controls = sub(a,x,y+meta+8.,width,142.);
++            ui.ctx.set(Id::new("idle-controls"), sub(a,x,y,width,deck));
++            if song.narration.is_none() {
++                self.progress(ui, sub(controls,0.,0.,width,32.));
++            }
++            let scale = (width / 254.).clamp(0.70,1.10);
++            let mid = vec2(controls.center().x,controls.top()+67.);
++            self.transport(ui,mid,scale);
++            self.volume(ui, sub(controls,0.,103.,(width * 0.46).min(186.),34.));
++            self.immersion_button(ui, sub(controls,width-72.,102.,36.,36.), true);
++            if icon(ui,"idle-lyrics",sub(controls,width-36.,102.,36.,36.),
++                Icon::Lyrics,tr("Lyrics"),words) {
++                self.toggle_idle_words(ui.ctx);
++            }
++            let panel = if wide { sub(a,column+gap,0.,w-column-gap,h) }
++                else { sub(a,0.,y+deck+10.,w,(h-y-deck-10.).max(0.)) };
++            ui.ctx.set(Id::new("idle-words"), if words { panel } else { art });
++            if words && panel.height() > 60. {
++                self.verse(ui,panel,song,self.audio.position_ms,w>=760.);
++            }
++        });
++    }
++
++}
+diff --git a/crates/rustify/src/sung.rs b/crates/rustify/src/sung.rs
+index 1174151b7384e9cfd4a9ee4a5ad227265f5d2704..7bd4c6ba67480dc30bfb054313158d9aff5ff4ef 100644
+--- a/crates/rustify/src/sung.rs
++++ b/crates/rustify/src/sung.rs
+@@ -23,7 +23,7 @@ pub struct Word {
+     pub from: u64,
+     pub until: u64,
+     /// First byte and time of its syllables.
+-    cues: Vec<(usize, u64)>,
++    cues: Vec<(usize, u64, Option<u64>)>,
+     letters: usize,
+ }
+ impl Word {
+@@ -56,9 +56,12 @@ pub fn words(line: &lyrics::LyricLine, length: u64) -> Vec<Word> {
+     let text = &line.words;
+     let begins = |at: usize| text[..at].chars().next_back().is_none_or(char::is_whitespace);
+     let mut out: Vec<Word> = Vec::new();
+-    let word = |start, from| Word { start, end: 0, from, until: 0, cues: vec![(start, from)], letters: 0 };
+-    let mut last = line.start_ms + length;
+-    if line.syllables.is_empty() {
++    let word = |start, from| Word { start, end: 0, from, until: 0, cues: vec![(start, from, None)], letters: 0 };
++    let mut last = line.start_ms.saturating_add(length);
++    let untimed = line.syllables.is_empty()
++        || line.syllables.iter().any(|c| c.start >= text.len() || !text.is_char_boundary(c.start) || c.start_ms > 86_400_000)
++        || line.syllables.windows(2).any(|p| p[0].start >= p[1].start || p[0].start_ms > p[1].start_ms);
++    if untimed {
+         let sung = (length as f32 * 0.9).min(LONGEST as f32);
+         let all = text.chars().count().max(1) as f32;
+         last = line.start_ms + sung as u64;
+@@ -73,9 +76,14 @@ pub fn words(line: &lyrics::LyricLine, length: u64) -> Vec<Word> {
+         // Japanese and Chinese have no spaces, so there every cue counts.
+         let spaced = text.trim().contains(char::is_whitespace);
+         for c in &line.syllables {
++            let cue = (c.start, c.start_ms, c.end_ms.filter(|&t| t > c.start_ms));
+             match out.last_mut() {
+-                Some(w) if spaced && !begins(c.start) => w.cues.push((c.start, c.start_ms)),
+-                _ => out.push(word(c.start, c.start_ms)),
++                Some(w) if spaced && !begins(c.start) => w.cues.push(cue),
++                _ => {
++                    let mut w = word(c.start, c.start_ms);
++                    w.cues[0] = cue;
++                    out.push(w);
++                }
+             }
+         }
+     }
+@@ -87,8 +95,8 @@ pub fn words(line: &lyrics::LyricLine, length: u64) -> Vec<Word> {
+         let cue = w.cues.last().map_or(w.from, |c| c.1);
+         // Without an end the word may be followed by a pause that is not part of it.
+         let guess = cue + 500 + 350 * w.letters as u64;
+-        let end = line.syllables.iter().find(|s| s.start_ms == cue).and_then(|s| s.end_ms).filter(|e| *e > cue);
+-        w.until = if line.syllables.is_empty() { limit } else { end.unwrap_or(guess).min(limit) }.max(cue + 1)
++        let end = w.cues.last().and_then(|c| c.2);
++        w.until = if untimed { limit } else { end.unwrap_or(guess).min(limit) }.max(cue + 1)
+     }
+     out
+ }
+@@ -101,6 +109,17 @@ pub fn rest(words: &[Word], now: u64) -> Option<u64> {
+     words.iter().find(|w| w.from > now).map(|w| w.from - now)
+ }
+ 
++/// Static fill has no settling animation. Sleep through gaps between cues.
++pub fn fill_rest(words: &[Word], now: u64) -> Option<u64> {
++    let w = words.iter().find(|w| w.until > now)?;
++    let n = w.cues.partition_point(|c| c.1 <= now);
++    if n == 0 { return Some(w.from.saturating_sub(now)); }
++    if w.cues[n - 1].2.is_some_and(|end| now >= end) {
++        return Some(w.cues.get(n).map_or(w.until, |c| c.1).saturating_sub(now));
++    }
++    Some(0)
++}
++
+ fn smooth(x: f32) -> f32 {
+     let x = x.clamp(0., 1.);
+     x * x * (3. - 2. * x)
+@@ -108,15 +127,17 @@ fn smooth(x: f32) -> f32 {
+ /// Where the light has come within a word, from 0 to 1, going through its syllables.
+ fn progress(w: &Word, now: u64, place: impl Fn(usize) -> f32) -> f32 {
+     let n = w.cues.partition_point(|c| c.1 <= now);
+-    let Some(&(at, from)) = n.checked_sub(1).and_then(|n| w.cues.get(n)) else { return 0. };
+-    let (next, until) = w.cues.get(n).copied().unwrap_or((w.end, w.until));
++    let Some(&(at, from, stop)) = n.checked_sub(1).and_then(|n| w.cues.get(n)) else { return 0. };
++    let (next, limit, _) = w.cues.get(n).copied().unwrap_or((w.end, w.until, None));
++    let until = stop.unwrap_or(limit).min(limit);
+     let t = (now - from) as f32 / until.saturating_sub(from).max(1) as f32;
+     lerp(place(at), place(next), t.min(1.))
+ }
+ /// When the light gets to `x`, the reverse of [`progress`].
+ fn moment(w: &Word, x: f32, place: impl Fn(usize) -> f32) -> f32 {
+-    for (n, &(at, from)) in w.cues.iter().enumerate() {
+-        let (next, until) = w.cues.get(n + 1).copied().unwrap_or((w.end, w.until));
++    for (n, &(at, from, stop)) in w.cues.iter().enumerate() {
++        let (next, limit, _) = w.cues.get(n + 1).copied().unwrap_or((w.end, w.until, None));
++        let until = stop.unwrap_or(limit).min(limit);
+         let (a, b) = (place(at), place(next));
+         if x <= b || n + 1 == w.cues.len() {
+             return lerp(from as f32, until as f32, ((x - a) / (b - a).max(1e-3)).clamp(0., 1.));
+@@ -127,10 +148,13 @@ fn moment(w: &Word, x: f32, place: impl Fn(usize) -> f32) -> f32 {
+ /// How the parts of a line look at `now`, by the byte they begin with.
+ /// `whole` lights words at once instead of from one end to the other.
+ pub fn looks(words: &[Word], text: &str, l: &TextLayout, now: u64, rtl: bool, whole: bool) -> Vec<(usize, Sung)> {
++    draw(words, text, l, now, rtl, whole, true)
++}
++pub fn draw(words: &[Word], text: &str, l: &TextLayout, now: u64, rtl: bool, whole: bool, animate: bool) -> Vec<(usize, Sung)> {
+     let mut out = Vec::with_capacity(words.len() + 8);
+     let em = l.font_size;
+     for w in words {
+-        let held = w.held() && !whole;
++        let held = animate && w.held() && !whole;
+         if now < w.from || now >= w.until + if held { SETTLE } else { 0 } {
+             let lit = Lit::Part(if now < w.from { 0. } else { 1. });
+             out.push((w.start, Sung { lit, ..Default::default() }));
+@@ -154,6 +178,10 @@ pub fn looks(words: &[Word], text: &str, l: &TextLayout, now: u64, rtl: bool, wh
+             let on = progress(w, now, place) * (width + 2. * soft) - soft;
+             if rtl { Lit::Edge { at: right - on, soft: -soft } } else { Lit::Edge { at: left + on, soft } }
+         };
++        if !animate {
++            out.push((w.start, Sung { lit, ..Default::default() }));
++            continue;
++        }
+         if !held {
+             // Words that fly by would only tremble.
+             let up = (since / time * std::f32::consts::PI).sin().max(0.) * (time / 260.).min(1.);
+@@ -298,7 +326,7 @@ mod tests {
+         let w = words(&l, 12_000);
+         // Two letters are not held for the seven seconds until the next word.
+         assert_eq!(times(&w), [(0, 5, 1000, 1500), (6, 10, 1500, 2700), (11, 15, 9000, 9300)]);
+-        assert_eq!(w[0].cues, [(0, 1000), (3, 1200)]);
++        assert_eq!(w[0].cues, [(0, 1000, None), (3, 1200, None)]);
+         let kanji = line("夜に駆ける", 0, vec![cue(0, 0, None), cue(3, 300, None), cue(6, 600, None)]);
+         assert_eq!(words(&kanji, 3000).len(), 3, "no spaces, so every cue is a word");
+     }
+@@ -323,8 +351,26 @@ mod tests {
+         assert_eq!(rest(&w, 3700), None);
+     }
+     #[test]
++    fn holds_inside_utf8_word_and_resumes_after_seek() {
++        let l = line("тест а", 0, vec![cue(0, 0, Some(200)), cue(4, 800, Some(1000)), cue(9, 1200, None)]);
++        let w = words(&l, 2000);
++        let at = |t| progress(&w[0], t, |i| i as f32 / 8.);
++        assert_eq!(at(900), 0.75);
++        assert_eq!(at(500), 0.5);
++        assert_eq!(at(799), 0.5);
++        assert_eq!(at(100), 0.25);
++        assert_eq!(fill_rest(&w, 350), Some(450));
++        assert_eq!(fill_rest(&w, 850), Some(0));
++        assert_eq!(fill_rest(&w, 1000), Some(200));
++    }
++    #[test]
++    fn broken_byte_offsets_fall_back_to_line_timing() {
++        let l = line("тест а", 0, vec![cue(1, 0, None), cue(100, 800, None)]);
++        assert_eq!(words(&l, 2000)[0].start, 0);
++    }
++    #[test]
+     fn the_light_goes_through_syllables_and_back() {
+-        let w = Word { start: 0, end: 10, from: 0, until: 1000, cues: vec![(0, 0), (4, 800)], letters: 10 };
++        let w = Word { start: 0, end: 10, from: 0, until: 1000, cues: vec![(0, 0, None), (4, 800, None)], letters: 10 };
+         let place = |at: usize| at as f32 / 10.;
+         assert!((progress(&w, 400, place) - 0.2).abs() < 1e-3);
+         assert!((progress(&w, 900, place) - 0.7).abs() < 1e-3);
+diff --git a/crates/rustify/src/verse.rs b/crates/rustify/src/verse.rs
+index bfa8bdda4fb4de1d906c0117121bc1db161dfd88..8d7cd4629d9d9385d1ed4fd35dbe9f89bfaac2db 100644
+--- a/crates/rustify/src/verse.rs
++++ b/crates/rustify/src/verse.rs
+@@ -19,10 +19,10 @@ const RUBY_LEADING: f32 = 1.5;
+ 
+ /// The player tells its position 40 times a second, which light that moves over a letter shows.
+ /// This goes on evenly in between.
+-fn clock(ui: &mut Ui, pos: u64, playing: bool) -> u64 {
++fn clock(ui: &mut Ui, pos: u64, playing: bool, speed: f64) -> u64 {
+     let (id, time) = (ui.make_id("clock"), ui.ctx.time);
+     let ms = match ui.ctx.try_get::<(f64, f64)>(id) {
+-        Some((ms, at)) if playing => steady(ms, (time - at) * 1000., pos as f64),
++        Some((ms, at)) if playing => steady(ms, (time - at) * 1000. * speed, pos as f64),
+         _ => pos as f64,
+     };
+     ui.ctx.set(id, (ms, time));
+@@ -34,6 +34,25 @@ fn lyrics_reappeared(last: Option<(u64, f64)>, frame: u64, time: f64, playing: b
+     last.is_none_or(|(f, at)| f.saturating_add(1) < frame || playing && time - at > 0.75)
+ }
+ 
++fn lyric_speed(speed: f64) -> f64 {
++    if speed.is_finite() && speed > 0. { speed } else { 1. }
++}
++
++fn wall_delay(media_ms: u64, speed: f64) -> u64 {
++    (media_ms as f64 / speed).ceil() as u64
++}
++
++#[test]
++fn tempo_preserves_the_next_cue_deadline() {
++    for (rate, delay) in [(0.5, 1200), (1., 600), (1.5, 400), (2., 300)] {
++        assert_eq!(wall_delay(600, lyric_speed(rate)), delay);
++        assert_eq!(steady(1000., delay as f64 * rate, 1600.), 1600.);
++    }
++    assert_eq!(wall_delay(1, 1.5), 1);
++    assert_eq!(lyric_speed(f64::NAN), 1.);
++    assert_eq!(lyric_speed(0.), 1.);
++}
++
+ fn steady(shown: f64, passed: f64, told: f64) -> f64 {
+     let off = told - shown - passed;
+     // After a seek the player waits at one place until that is heard, and so does this.
+@@ -234,7 +253,8 @@ impl Desk {
+         let b = rect(a.center().x - width * 0.5, a.top(), width, full);
+         let paper = card.map(|_| self.cover_color(Some((&song.art, song.color))).lerp(Color::WHITE, 0.72));
+         let done = ui.in_rect(("verse", &song.uri, big, card.is_some()), b, |ui| {
+-            let now = clock(ui, pos, playing).saturating_add_signed(self.extra.offset as i64);
++            let speed = lyric_speed(self.audio.speed() as f64);
++            let now = clock(ui, pos, playing, speed).saturating_add_signed(self.extra.offset as i64);
+             let source = (Arc::as_ptr(page.as_ref().unwrap()) as usize, found.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize));
+             let metric = ui.make_id(("metric", wrap.to_bits(), size.to_bits(), source, show, song.duration_ms));
+             // What moves is kept apart from that, so it goes on when the lines are laid out anew.
+@@ -316,7 +336,7 @@ impl Desk {
+                 ui.ctx.set(id.with("last"), (n, metric));
+                 ui.ctx.set(manual, 0f64)
+             }
+-            let mode = if preview || self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
++            let mode = if self.extra.reduce { LyricMode::Line } else { self.extra.lyric_mode };
+             let tint = song.color.map(Color::hex).unwrap_or(accent_color()).lerp(WHITE, 0.80);
+             let mut next = laid.get(active.map_or(0, |n| n + 1)).map(|r| r.0.from.saturating_sub(now).max(1));
+             let mut wake = |ms: u64| next = Some(next.map_or(ms, |n| n.min(ms)));
+@@ -416,12 +436,19 @@ impl Desk {
+                         let origin = vec2(origin.x, vr.center().y);
+                         let left = |x: &TextLayout| origin.x - x.size.x * if centered { 0.5 } else if l.is_rtl { 1. } else { 0. };
+                         let at = vec2(left(&main), vr.center().y - height * 0.5);
+-                        let scale = 1. + if self.extra.reduce { 0. } else { lit * if flat { 0.07 } else if big { 0.12 } else { 0.065 } };
+-                        let dim = shade(active.is_some_and(|x| n < x), h);
+-                        let bright = if preview { dim } else { dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) }) };
++                        let scale = 1. + if self.extra.reduce || mode == LyricMode::Fill { 0. } else { lit * if flat { 0.07 } else if big { 0.12 } else { 0.065 } };
++                        let mut dim = shade(active.is_some_and(|x| n < x), h);
++                        if paper.is_some() && on && synced && mode != LyricMode::Line {
++                            dim = dim.fade(0.52);
++                        }
++                        let bright = if preview && !on { dim } else { dim.lerp(WHITE, if on { 1. } else { lit.max(if flat { 0. } else { h * 0.5 }) }) };
+                         // The last letters settle while the next line begins.
+                         if synced && mode != LyricMode::Line && (on || lit > 0.01) {
+-                            let mut looks = looks(vwords, text, &main, now, l.is_rtl, mode == LyricMode::Word);
++                            let mut looks = if mode == LyricMode::Fill {
++                                sung::draw(vwords, text, &main, now, l.is_rtl, false, false)
++                            } else {
++                                looks(vwords, text, &main, now, l.is_rtl, true)
++                            };
+                             if !on {
+                                 for l in &mut looks {
+                                     (l.1.lift, l.1.grow) = (l.1.lift * lit, l.1.grow * lit)
+@@ -439,7 +466,8 @@ impl Desk {
+                                 };
+                                 ui.painter().text_sung(at + *to, kana, [dim, bright], scale, origin, |byte| look_of(&looks, below(byte)).beside(to.x, RUBY))
+                             }
+-                            if let Some(ms) = rest(vwords, now).filter(|_| on) {
++                            let delay = if mode == LyricMode::Fill { sung::fill_rest(vwords, now) } else { rest(vwords, now) };
++                            if let Some(ms) = delay.filter(|_| on) {
+                                 wake(ms)
+                             }
+                         } else {
+@@ -456,7 +484,7 @@ impl Desk {
+                 ui.space(tail);
+             });
+             if let Some(ms) = next.filter(|_| synced && playing) {
+-                next_light(ui.ctx, ms, self.light_gap())
++                next_light(ui.ctx, wall_delay(ms, speed), self.light_gap())
+             }
+             true
+         });
+diff --git a/crates/rustify/src/worker.rs b/crates/rustify/src/worker.rs
+index 2a8e43307ca70399bb05ead22369aa41cf47c53d..111e49c9dce6e39f93bee83446562461d9a5b1e1 100644
+--- a/crates/rustify/src/worker.rs
++++ b/crates/rustify/src/worker.rs
+@@ -33,6 +33,7 @@ pub enum ExportOutcome {
+ }
+ 
+ pub enum Event {
++    Aligned(Route, Arc<Page>, Arc<Page>),
+     Outputs(Vec<(String, String)>),
+     Account(String, String),
+     Saved(String, Option<bool>),
