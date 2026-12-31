@@ -32,6 +32,7 @@ jobs:
           echo "ENGINE=$engine" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-on-failure: true
           workspaces: ${{ env.ENGINE }} -> ${{ github.workspace }}/target
           key: unified-${{ hashFiles('rustify.rev') }}
       - run: APP_ONLY=0 bash Build.command
@@ -60,6 +61,7 @@ jobs:
           echo "ENGINE=$engine" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
+          cache-on-failure: true
           workspaces: ${{ env.ENGINE }} -> target
           key: unified-${{ hashFiles('rustify.rev') }}
       - run: |

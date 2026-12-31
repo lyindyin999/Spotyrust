@@ -754,7 +754,7 @@ index a16390deb505f6612cfc6f718da0ca5fa36e96cb..0491ba462f75f7ffd6da7ff0180d698c
          if self.v.starts.is_some() {
              // The page came in this frame, which shows the new song already.
 diff --git a/crates/rustify/src/shell.rs b/crates/rustify/src/shell.rs
-index 93823ff6fb6df57a7d36350c64ffa9833fb95f59..15135698f571a1301baf2fb56c07b103f491e896 100644
+index 93823ff6fb6df57a7d36350c64ffa9833fb95f59..9418f6a38dcbabc9bac7fdc3dac1e58e0149edaa 100644
 --- a/crates/rustify/src/shell.rs
 +++ b/crates/rustify/src/shell.rs
 @@ -283,9 +283,47 @@ impl Desk {
@@ -839,7 +839,7 @@ index 93823ff6fb6df57a7d36350c64ffa9833fb95f59..15135698f571a1301baf2fb56c07b103
 +    // Playback shortcuts are handled by keys() below. A printable key can
 +    // also generate a Text event in the same frame.
 +    let leaving = i.keys.iter().any(|&(key, m)| !match key {
-+        Key::Space | Key::F11 => true,
++        Key::Space | Key::F(11) => true,
 +        Key::Left | Key::Right => m.command || (m.shift && !m.alt),
 +        Key::Up | Key::Down | Key::Char('s' | 'r') => m.command,
 +        Key::Char('l' | 'm') => !m.command && !m.alt,
@@ -867,7 +867,7 @@ index 93823ff6fb6df57a7d36350c64ffa9833fb95f59..15135698f571a1301baf2fb56c07b103
 +    use rust_glass::input::Modifiers;
 +    let mut ctx = Context::new();
 +    for (key, command, shift) in [
-+        (Key::Space,false,false), (Key::Char('l'),false,false),
++        (Key::Space,false,false), (Key::F(11),false,false), (Key::Char('l'),false,false),
 +        (Key::Char('m'),false,false), (Key::Right,false,true),
 +        (Key::Left,true,false), (Key::Up,true,false), (Key::Down,true,false),
 +        (Key::Char('r'),true,false), (Key::Char('s'),true,false),
