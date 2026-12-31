@@ -27,6 +27,8 @@ jobs:
       - run: rustup default stable
       - run: |
           engine="$(bash scripts/prepare.sh)"
+          test -f "$engine/Cargo.lock"
+          test "$engine" = "$(bash scripts/prepare.sh)"
           echo "ENGINE=$engine" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
@@ -53,6 +55,8 @@ jobs:
           sudo apt-get install -y libasound2-dev libpulse-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libvulkan1 libssl-dev libdbus-1-dev
           rustup default stable
           engine="$(bash scripts/prepare.sh)"
+          test -f "$engine/Cargo.lock"
+          test "$engine" = "$(bash scripts/prepare.sh)"
           echo "ENGINE=$engine" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
