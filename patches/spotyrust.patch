@@ -365,7 +365,7 @@ index e3490989dba8a3accdfb09a07faf947d13d45bff..65d060925518d5df6312bc480cbea821
      let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
      serde_json::from_value(value.get("language")?.clone()).ok()
 diff --git a/crates/rustify/src/lab/walk.rs b/crates/rustify/src/lab/walk.rs
-index 5fdc786effa6da95e888355ef89709a8c12fb4e6..a0639ffd02e83f2b9276cd72bfc2dcee69282197 100644
+index 5fdc786effa6da95e888355ef89709a8c12fb4e6..7751b08fb0d97947e5edfa695a04e883062abb53 100644
 --- a/crates/rustify/src/lab/walk.rs
 +++ b/crates/rustify/src/lab/walk.rs
 @@ -4855,7 +4855,17 @@ async fn spotify_bar_tempo() {
@@ -415,7 +415,7 @@ index 5fdc786effa6da95e888355ef89709a8c12fb4e6..a0639ffd02e83f2b9276cd72bfc2dcee
      assert!(w.host.ctx.access_nodes().iter().any(|n| n.label == song.title && in_bar(&n)), "the local song is still on the bar");
      w.save("sp-bar-local");
  }
-@@ -9879,3 +9892,28 @@ async fn canvas_views() {
+@@ -9879,3 +9892,31 @@ async fn canvas_views() {
      assert!(w.desk().canvas_ready());
      w.save("canvas-apple-song");
  }
@@ -426,7 +426,7 @@ index 5fdc786effa6da95e888355ef89709a8c12fb4e6..a0639ffd02e83f2b9276cd72bfc2dcee
 +    let mut w = Walk::new(NORMAL).await;
 +    w.play("water", 1, 74_000, false).await;
 +    let before = w.desk().audio.clone();
-+    assert!(before.is_playing());
++    assert!(before.is_playing(), "fixture did not start: {:?}", before.error);
 +    for skin in [Skin::Spotify, Skin::Apple, Skin::Glass, Skin::Spotify] {
 +        w.app.0.set_skin(&mut w.host.ctx, skin);
 +        w.frames(3);
@@ -438,6 +438,9 @@ index 5fdc786effa6da95e888355ef89709a8c12fb4e6..a0639ffd02e83f2b9276cd72bfc2dcee
 +        assert_eq!(d.audio.now_playing.as_ref().unwrap().uri, before.now_playing.as_ref().unwrap().uri);
 +        assert!(d.audio.position_ms.saturating_add(1000) >= before.position_ms);
 +    }
++    tokio::time::sleep(Duration::from_millis(300)).await;
++    w.frames(3);
++    assert!(w.desk().audio.position_ms > before.position_ms, "playback clock stalled");
 +    w.host.ctx.input.focused = true;
 +    w.host.ctx.set(Id::new("immersion-toggle"), true);
 +    w.frames(2);
