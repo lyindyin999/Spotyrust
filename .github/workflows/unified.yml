@@ -86,4 +86,4 @@ jobs:
           done
           cd "$ENGINE"
           cargo test --locked -p rustify --features lab --bin Rustify -- --ignored --exact lab::walk::unified_layout_preserves_playback
-          cargo test --locked -p rustify --features lab --bin Rustify -- --ignored --test-threads=1 lab::walk::apple_lyrics_open lab::walk::lyrics_are_sung lab::walk::albums_can_mix_in_every_theme lab::walk::spotify_bar_tempo
+          cargo test --locked -p rustify --features lab --bin Rustify -- --ignored --test-threads=1 lab::walk::apple_lyrics_open lab::walk::lyrics_are_sung lab::walk::albums_can_mix_in_every_theme lab::walk::spotify_bar_tempo lab::walk::stale_alignment_does_not_replace_lyrics

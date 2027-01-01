@@ -251,10 +251,10 @@ index 0000000000000000000000000000000000000000..5dcb364007af1bc90311baf438b0b491
 +    run()
 diff --git a/crates/rustify/src/alignment.rs b/crates/rustify/src/alignment.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c4be0e9e37858c760239e088f592744628f4b928
+index 0000000000000000000000000000000000000000..8e530a3cc2cb6205450288bcc2cdaf095cb9f75c
 --- /dev/null
 +++ b/crates/rustify/src/alignment.rs
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,161 @@
 +//! Optional local alignment. A separate process owns the models. The UI
 +//! keeps its existing lyrics until validated replacements are available.
 +use super::*;
@@ -265,6 +265,14 @@ index 0000000000000000000000000000000000000000..c4be0e9e37858c760239e088f5927446
 +type Row = (usize, Vec<(usize, u64, u64)>);
 +const MAX: u64 = 1024 * 1024;
 +static GENERATION: AtomicU64 = AtomicU64::new(0);
++
++pub(super) fn invalidate() -> u64 {
++    GENERATION.fetch_add(1, Ordering::AcqRel) + 1
++}
++
++pub(super) fn is_current(generation: u64) -> bool {
++    GENERATION.load(Ordering::Acquire) == generation
++}
 +
 +fn eligible(line: &lyrics::LyricLine) -> bool {
 +    !line.words.trim().is_empty() && line.syllables.iter().all(|s| s.end_ms.is_none())
@@ -331,7 +339,7 @@ index 0000000000000000000000000000000000000000..c4be0e9e37858c760239e088f5927446
 +                return reader.join().ok()?;
 +            }
 +            Ok(None) if started.elapsed().as_secs() < 600 &&
-+                GENERATION.load(Ordering::Acquire) == generation =>
++                is_current(generation) =>
 +                std::thread::sleep(Duration::from_millis(200)),
 +            _ => {
 +                let _ = child.kill();
@@ -349,7 +357,7 @@ index 0000000000000000000000000000000000000000..c4be0e9e37858c760239e088f5927446
 +    let uri = uri.clone();
 +    let Some(home) = std::env::var_os("HOME") else { return };
 +    let root = PathBuf::from(home).join(".spotyrust-align-3.2");
-+    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
++    let generation = invalidate();
 +    let _ = std::thread::Builder::new().name("lyrics-3.2".into()).spawn(move || {
 +        if !root.join("ready").is_file() { return; }
 +        let Page::Lyrics(l) = base.as_ref() else { return };
@@ -372,14 +380,14 @@ index 0000000000000000000000000000000000000000..c4be0e9e37858c760239e088f5927446
 +            serde_json::from_slice::<Vec<Row>>(buf.strip_prefix(id.as_ref())?).ok()
 +        });
 +        let (rows, pending) = if let Some(rows) = cached { (rows,None) } else {
-+            if GENERATION.load(Ordering::Acquire) != generation { return; }
++            if !is_current(generation) { return; }
 +            let Some(bytes) = analyse(&root, &uri, &data, generation) else { return };
 +            let Ok(rows) = serde_json::from_slice::<Vec<Row>>(&bytes) else { return };
 +            (rows,Some(bytes))
 +        };
 +        let mut aligned = l.clone();
 +        let n = apply(&mut aligned, duration, rows);
-+        if n == 0 || GENERATION.load(Ordering::Acquire) != generation { return; }
++        if n == 0 || !is_current(generation) { return; }
 +        if let Some(bytes) = pending {
 +            let _ = std::fs::create_dir_all(dir);
 +            let tmp = path.with_extension(format!("{}.tmp",std::process::id()));
@@ -392,7 +400,7 @@ index 0000000000000000000000000000000000000000..c4be0e9e37858c760239e088f5927446
 +        }
 +        let source = aligned.provider_display_name.as_deref().unwrap_or("Lyrics").trim_end_matches(" · ≈");
 +        aligned.provider_display_name = Some(format!("{source} · MMS {n}/{}",lines.len()));
-+        jobs.send(Event::Aligned(route, base, Arc::new(Page::Lyrics(aligned))));
++        jobs.send(Event::Aligned(generation, route, base, Arc::new(Page::Lyrics(aligned))));
 +    });
 +}
 +
@@ -422,7 +430,7 @@ index e3490989dba8a3accdfb09a07faf947d13d45bff..65d060925518d5df6312bc480cbea821
      let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
      serde_json::from_value(value.get("language")?.clone()).ok()
 diff --git a/crates/rustify/src/lab/walk.rs b/crates/rustify/src/lab/walk.rs
-index 5fdc786effa6da95e888355ef89709a8c12fb4e6..7751b08fb0d97947e5edfa695a04e883062abb53 100644
+index 5fdc786effa6da95e888355ef89709a8c12fb4e6..3388d742155a73c2df9a76a77fcf7bbf24b006c9 100644
 --- a/crates/rustify/src/lab/walk.rs
 +++ b/crates/rustify/src/lab/walk.rs
 @@ -4855,7 +4855,17 @@ async fn spotify_bar_tempo() {
@@ -472,7 +480,7 @@ index 5fdc786effa6da95e888355ef89709a8c12fb4e6..7751b08fb0d97947e5edfa695a04e883
      assert!(w.host.ctx.access_nodes().iter().any(|n| n.label == song.title && in_bar(&n)), "the local song is still on the bar");
      w.save("sp-bar-local");
  }
-@@ -9879,3 +9892,31 @@ async fn canvas_views() {
+@@ -9879,3 +9892,57 @@ async fn canvas_views() {
      assert!(w.desk().canvas_ready());
      w.save("canvas-apple-song");
  }
@@ -482,13 +490,19 @@ index 5fdc786effa6da95e888355ef89709a8c12fb4e6..7751b08fb0d97947e5edfa695a04e883
 +async fn unified_layout_preserves_playback() {
 +    let mut w = Walk::new(NORMAL).await;
 +    w.play("water", 1, 74_000, false).await;
++    let route = list("m_rain");
++    w.go(route.clone()).await;
++    w.app.0.set_skin(&mut w.host.ctx, Skin::Spotify);
++    w.desk().flip(Pane::Lyrics);
 +    let before = w.desk().audio.clone();
 +    assert!(before.is_playing(), "fixture did not start: {:?}", before.error);
-+    for skin in [Skin::Spotify, Skin::Apple, Skin::Glass, Skin::Spotify] {
++    for skin in [Skin::Apple, Skin::Glass, Skin::Spotify] {
 +        w.app.0.set_skin(&mut w.host.ctx, skin);
 +        w.frames(3);
 +        let d = w.desk();
 +        assert_eq!(d.extra.skin, Some(skin));
++        assert_eq!(d.route, route);
++        assert!(d.v.pane == Pane::Lyrics, "lyrics pane closed in {skin:?}");
 +        assert_eq!(d.audio.playback_generation, before.playback_generation);
 +        assert!(d.audio.is_playing());
 +        assert_eq!(d.audio.context_uri, before.context_uri);
@@ -503,6 +517,26 @@ index 5fdc786effa6da95e888355ef89709a8c12fb4e6..7751b08fb0d97947e5edfa695a04e883
 +    w.frames(2);
 +    assert!(w.host.ctx.get::<bool>(Id::new("stage-idle")));
 +    assert!(!w.host.ctx.get::<bool>(Id::new("idle-show-words")));
++}
++
++#[tokio::test(flavor = "multi_thread")]
++#[ignore = "needs RUSTIFY_FIXTURE and a GPU"]
++async fn stale_alignment_does_not_replace_lyrics() {
++    let mut w = Walk::playing(NORMAL).await;
++    let route = Route::Lyrics(w.desk().audio.now_playing.as_ref().unwrap().uri.clone());
++    w.desk().ensure(&route);
++    w.wait().await;
++    let base = w.desk().pages.get(&route).unwrap().clone();
++    let mut aligned = (*base).clone();
++    let Page::Lyrics(lyrics) = &mut aligned else { panic!("expected lyrics") };
++    lyrics.provider_display_name = Some("Late alignment".into());
++
++    let generation = alignment::invalidate();
++    w.play("water", 2, 1_000, false).await;
++    w.desk().jobs.send(Event::Aligned(generation, route.clone(), base.clone(), Arc::new(aligned)));
++    w.frames(3);
++    assert!(Arc::ptr_eq(w.desk().pages.get(&route).unwrap(), &base),
++        "a late result replaced the lyrics of the previous track");
 +}
 diff --git a/crates/rustify/src/library.rs b/crates/rustify/src/library.rs
 index d10c34affe808723dde9fe0265e06dc7632afea5..a1407574da1cdf16e7e2bfe43d8a8c60c174c8f5 100644
@@ -820,7 +854,7 @@ index 0000000000000000000000000000000000000000..ac59271fe4196fca96d8b049bdea97e8
 +    }
 +}
 diff --git a/crates/rustify/src/session.rs b/crates/rustify/src/session.rs
-index a16390deb505f6612cfc6f718da0ca5fa36e96cb..0491ba462f75f7ffd6da7ff0180d698cd1a42459 100644
+index a16390deb505f6612cfc6f718da0ca5fa36e96cb..73e8c05dd69756f46c6d4860f88ffa770360e506 100644
 --- a/crates/rustify/src/session.rs
 +++ b/crates/rustify/src/session.rs
 @@ -34,7 +34,7 @@ fn connect_eviction_keeps_the_queue_and_pending_replies() {
@@ -843,12 +877,14 @@ index a16390deb505f6612cfc6f718da0ca5fa36e96cb..0491ba462f75f7ffd6da7ff0180d698c
          let search_history_migrated = !extra.search_history_v2;
          if search_history_migrated {
              extra.local_recent.clear();
-@@ -2309,6 +2311,12 @@ impl Desk {
+@@ -2309,6 +2311,14 @@ impl Desk {
                          self.sync_like_count();
                      }
                  }
-+                Event::Aligned(route, original, aligned) => {
-+                    if self.pages.get(&route).is_some_and(|p| Arc::ptr_eq(p, &original)) {
++                Event::Aligned(generation, route, original, aligned) => {
++                    if alignment::is_current(generation)
++                        && self.pages.get(&route).is_some_and(|p| Arc::ptr_eq(p, &original))
++                    {
 +                        self.pages.insert(route, aligned);
 +                        ctx.request_repaint();
 +                    }
@@ -856,7 +892,7 @@ index a16390deb505f6612cfc6f718da0ca5fa36e96cb..0491ba462f75f7ffd6da7ff0180d698c
                  Event::Page(r, id, result) => {
                      if self.loading.get(&r) != Some(&id) {
                          continue;
-@@ -2420,6 +2428,11 @@ impl Desk {
+@@ -2420,6 +2430,11 @@ impl Desk {
                                  _ => None,
                              };
                              let update_count = library || r.uri() == LIKED;
@@ -868,7 +904,7 @@ index a16390deb505f6612cfc6f718da0ca5fa36e96cb..0491ba462f75f7ffd6da7ff0180d698c
                              self.pages.insert(r, p);
                              if let Some(uri) = mix_sync {
                                  self.jobs.playlist_mix(uri);
-@@ -2720,7 +2733,7 @@ impl Desk {
+@@ -2720,7 +2735,7 @@ impl Desk {
          }
          self.check_likes(ctx.input.focused);
          self.art.trim(ctx);
@@ -1048,7 +1084,7 @@ index 93823ff6fb6df57a7d36350c64ffa9833fb95f59..9418f6a38dcbabc9bac7fdc3dac1e58e
 +    assert_eq!(deadline(Some(42.), 102., false, false, 60., 0.).1, 60.);
 +}
 diff --git a/crates/rustify/src/skin.rs b/crates/rustify/src/skin.rs
-index 8d2818d738970f3749c6bafba8ba61f38131be9c..452901fe789edbd09cab615de8d18b9aa9a34114 100644
+index 8d2818d738970f3749c6bafba8ba61f38131be9c..f0ec7a2375ffb6b4a2a4e3b6b0c3238b3faf62bc 100644
 --- a/crates/rustify/src/skin.rs
 +++ b/crates/rustify/src/skin.rs
 @@ -141,7 +141,7 @@ pub fn choose(ctx: &mut Context) -> Option<Skin> {
@@ -1060,11 +1096,36 @@ index 8d2818d738970f3749c6bafba8ba61f38131be9c..452901fe789edbd09cab615de8d18b9a
  }
  
  fn store_to(path: &std::path::Path, skin: Skin) {
+@@ -169,8 +169,8 @@ impl Desk {
+         // Only one of the two keeps blurred covers.
+         self.art.clear(ctx);
+         ctx.close_popups();
+-        // The page this was chosen on would vanish under them.
+-        if self.v.pane == Pane::Lyrics {
++        // Settings and Themes reach across the inspector in Apple Music.
++        if css::apple() && self.route.is_local() && self.v.pane == Pane::Lyrics {
+             self.v.pane = Pane::None
+         }
+         ctx.request_repaint()
 diff --git a/crates/rustify/src/stage.rs b/crates/rustify/src/stage.rs
-index c948f6c07df83577e3b512bdc8a52a173e2ad569..d7a3193a13d4b38a513e04db35ef066aef1a42a6 100644
+index c948f6c07df83577e3b512bdc8a52a173e2ad569..40932031c69a7cb35dd4b3f71cbf568e25cc9a5c 100644
 --- a/crates/rustify/src/stage.rs
 +++ b/crates/rustify/src/stage.rs
-@@ -413,3 +413,78 @@ impl Desk {
+@@ -69,6 +69,13 @@ impl Desk {
+         if self.audio.now_playing.as_ref().map(|t| &t.uri)
+             != next.now_playing.as_ref().map(|t| &t.uri)
+         {
++            crate::alignment::invalidate();
++            if let Some(track) = &next.now_playing {
++                let route = Route::Lyrics(track.uri.clone());
++                if let Some(base) = self.pages.get(&route) {
++                    crate::alignment::schedule(self.jobs.clone(), route, base.clone(), track.duration_ms);
++                }
++            }
+             let sign = if self.v.stage.requested < 0 { -1. } else { 1. };
+             self.v.stage.requested = 0;
+             self.v.bar_old = self.audio.now_playing.clone();
+@@ -413,3 +420,78 @@ impl Desk {
          }
      }
  }
@@ -1445,14 +1506,14 @@ index bfa8bdda4fb4de1d906c0117121bc1db161dfd88..8d7cd4629d9d9385d1ed4fd35dbe9f89
              true
          });
 diff --git a/crates/rustify/src/worker.rs b/crates/rustify/src/worker.rs
-index 2a8e43307ca70399bb05ead22369aa41cf47c53d..111e49c9dce6e39f93bee83446562461d9a5b1e1 100644
+index 2a8e43307ca70399bb05ead22369aa41cf47c53d..3f11c85276f5ae6d9a55e1b3f929b5385fb661b5 100644
 --- a/crates/rustify/src/worker.rs
 +++ b/crates/rustify/src/worker.rs
 @@ -33,6 +33,7 @@ pub enum ExportOutcome {
  }
  
  pub enum Event {
-+    Aligned(Route, Arc<Page>, Arc<Page>),
++    Aligned(u64, Route, Arc<Page>, Arc<Page>),
      Outputs(Vec<(String, String)>),
      Account(String, String),
      Saved(String, Option<bool>),
