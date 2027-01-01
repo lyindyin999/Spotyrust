@@ -10,7 +10,9 @@ if [[ "${1:-}" == --prepare ]]; then echo "$ENGINE"; exit; fi
 command -v cargo >/dev/null || { echo "Install Rust and Cargo first."; exit 1; }
 (
   cd "$ENGINE"
-  cargo test --locked -p rustify --bin Rustify -- profile:: alignment:: sung:: verse:: shell::
+  cargo test --locked -p rustify --bin Rustify -- \
+    profile:: alignment:: sung:: verse:: shell:: layout_menu_and_shortcut_switch_once \
+    themes::tests::a_theme_says_what_it_needs updater::tests::news_once_after_upgrade_only
   cargo build --locked --release -p rustify -p rustify-cli --bins
 )
 ARCH="$(uname -m)" APP_ONLY="${APP_ONLY:-1}" bash scripts/package-macos.sh target/release/Rustify target/release/rustify-cli

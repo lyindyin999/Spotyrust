@@ -4,8 +4,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-3.3.0}"
 ENGINE="${ENGINE:?Set ENGINE to the verified Rustify source directory}"
+VERSION="$(sed -nE 's/^version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' "$ENGINE/crates/rustify/Cargo.toml")"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "missing or invalid GUI package version" >&2; exit 1; }
 ARCH="${ARCH:-universal}"
 BIN="${1:-$ROOT/dist/mac/spotyrust}"
 CLI="${2:-$ROOT/dist/mac/rustify-cli}"

@@ -1,3 +1,48 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 2c403537ba2e2b796a2a9439804b5b56c7a66981..121e3a5d1ce03dc39e1f44f29bd79ee4674d73c8 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3174,7 +3174,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "rustify"
+-version = "0.2.3"
++version = "3.3.0"
+ dependencies = [
+  "base64 0.22.1",
+  "block2 0.6.2",
+diff --git a/RELEASE_NOTES.md b/RELEASE_NOTES.md
+index 160468844cd875fb88414c8a7ab61f2187161766..f9b304466dccabc20ac0237971453d7d9c34ee32 100644
+--- a/RELEASE_NOTES.md
++++ b/RELEASE_NOTES.md
+@@ -1,3 +1,13 @@
++# spotyrust 3.3.0
++
++## What’s new
++
++- **One player:** switch between Spotify, Apple Music and Liquid Glass in the same session.
++- **Unified settings:** the first launch imports compatible settings from Classic and Studio and keeps the original files.
++- **Immersion and lyrics:** enter immersion from Now Playing and open lyrics whenever you want.
++
++## Rustify upstream notes
++
+ # Rustify 0.2.3
+ 
+ A focused update after 0.2.2: Canvas in every theme, playlist mixes synced from Spotify, tempo targets in BPM, and fixes across playback, Connect, downloads and the interface.
+diff --git a/crates/rustify-core/src/lib.rs b/crates/rustify-core/src/lib.rs
+index f32aa99cfcd9b713cd4dbfb84efe1982c265df76..7031db6259a4c4bf3848324cc2c07f1a6675f684 100644
+--- a/crates/rustify-core/src/lib.rs
++++ b/crates/rustify-core/src/lib.rs
+@@ -1,6 +1,9 @@
+ //! Core transport/client layer for the Rust Spotify engine.
+ //! Phase 0: token loading, spclient REST, pathfinder persisted GraphQL.
+ 
++/// The Rustify version used to check compatibility with upstream themes.
++pub const UPSTREAM_VERSION: &str = env!("CARGO_PKG_VERSION");
++
+ pub mod actions;
+ pub mod auth;
+ pub mod cache;
 diff --git a/crates/rustify-core/src/login/keychain.rs b/crates/rustify-core/src/login/keychain.rs
 index 3f846df485f6b22a34041988fc7167cad10d36db..6563c4a29d50a5f11b3747c98940b564f538f3c9 100644
 --- a/crates/rustify-core/src/login/keychain.rs
@@ -24,6 +69,18 @@ index 5bab6bc407f5e716fa1b22af1fa2287f521d2617..c8a4eec50dda93aa2247498630d7cb44
  }
  
  /// Settings files that are there but could not be read.
+diff --git a/crates/rustify/Cargo.toml b/crates/rustify/Cargo.toml
+index 79774f1e1147dc647580da9aaa5be60b0e437379..b322104c7297ccaf808ab175688752fcce662e89 100644
+--- a/crates/rustify/Cargo.toml
++++ b/crates/rustify/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "rustify"
+-version.workspace = true
++version = "3.3.0"
+ edition.workspace = true
+ license.workspace = true
+ build = "build.rs"
 diff --git a/crates/rustify/src/align.py b/crates/rustify/src/align.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..5dcb364007af1bc90311baf438b0b4918f2a288f
@@ -464,7 +521,7 @@ index d10c34affe808723dde9fe0265e06dc7632afea5..a1407574da1cdf16e7e2bfe43d8a8c60
              self.extra.no_keys ^= true;
              self.save()
 diff --git a/crates/rustify/src/main.rs b/crates/rustify/src/main.rs
-index 451ded0d0ed9f323dd5a59ce5037d57faa2d39e0..8353c545da8d9ccc80760c5bc815cd541fd96e44 100644
+index 451ded0d0ed9f323dd5a59ce5037d57faa2d39e0..5a77bf5de7c49834da2352b284c9fe155800cf29 100644
 --- a/crates/rustify/src/main.rs
 +++ b/crates/rustify/src/main.rs
 @@ -1,4 +1,6 @@
@@ -483,14 +540,53 @@ index 451ded0d0ed9f323dd5a59ce5037d57faa2d39e0..8353c545da8d9ccc80760c5bc815cd54
              let mut extra: Extras = user_data::read_json_settings(&path).unwrap_or_default();
              extra.window_size = self.window_place.0;
              extra.window_pos = self.window_place.1;
-@@ -690,6 +692,21 @@ impl App for Rustify {
+@@ -534,6 +536,41 @@ impl Rustify {
+ fn chosen_limit(d: &Desk) -> Option<Duration> {
+     if d.extra.eco { Some(Duration::from_micros(33333)) } else { d.extra.fps_limit.interval() }
+ }
++fn take_layout_switch(ctx: &mut Context) -> bool {
++    let shortcut = ctx.input.keys.iter().any(|&(key, m)|
++        key == Key::Char('j') && m.command && m.shift && !m.alt);
++    if shortcut {
++        ctx.input.take_key(Key::Char('j'));
++    }
++    let menu = ctx.take::<bool>(Id::new("switch-layout"));
++    shortcut || menu
++}
++
++#[test]
++fn layout_menu_and_shortcut_switch_once() {
++    use rust_glass::input::Modifiers;
++
++    let mut ctx = Context::new();
++    let key = Key::Char('j');
++    let mods = Modifiers { command: true, shift: true, ..Default::default() };
++    let menu = Id::new("switch-layout");
++    for (use_key, use_menu) in [(true, false), (false, true), (true, true)] {
++        if use_key {
++            ctx.input.keys.push((key, mods));
++        }
++        ctx.set(menu, use_menu);
++        assert!(take_layout_switch(&mut ctx));
++        assert!(!ctx.input.key(key));
++        assert!(!take_layout_switch(&mut ctx), "layout changed twice");
++    }
++
++    ctx.input.keys.push((key, Modifiers::default()));
++    ctx.input.text.push('j');
++    assert!(!take_layout_switch(&mut ctx));
++    assert!(ctx.input.key(key));
++    assert_eq!(ctx.input.text, "j");
++}
++
+ impl App for Rustify {
+     fn zoom(&self) -> f32 {
+         // The mini player is small whatever the size of everything else.
+@@ -690,6 +727,18 @@ impl App for Rustify {
          }
      }
      fn update(&mut self, ctx: &mut Context, info: &FrameInfo) {
-+        let shortcut = ctx.input.keys.iter().any(|&(key, m)|
-+            key == Key::Char('j') && m.command && m.shift && !m.alt);
-+        if shortcut || ctx.take::<bool>(Id::new("switch-layout")) {
-+            if shortcut { ctx.input.take_key(Key::Char('j')); }
++        if take_layout_switch(ctx) {
 +            let target = profile::next_skin(self.skin());
 +            if let Some(d) = self.desk.as_mut() {
 +                d.set_skin(ctx, target);
@@ -505,7 +601,7 @@ index 451ded0d0ed9f323dd5a59ce5037d57faa2d39e0..8353c545da8d9ccc80760c5bc815cd54
          ctx.request_repaint_after(Duration::from_millis(400));
          ctx.text.set_locale(i18n::current().glyphs());
          if self.measure_display() {
-@@ -905,13 +922,15 @@ fn run_app() -> Result<(), String> {
+@@ -905,13 +954,15 @@ fn run_app() -> Result<(), String> {
          instance::Start::First(guard) => guard,
          instance::Start::Existing => return Ok(()),
      };
@@ -522,7 +618,7 @@ index 451ded0d0ed9f323dd5a59ce5037d57faa2d39e0..8353c545da8d9ccc80760c5bc815cd54
          .ok()
          .and_then(|b| serde_json::from_slice::<model::Extras>(&b).ok());
      icons::set(stored.as_ref().map_or_else(Default::default, |e| e.icon));
-@@ -1032,7 +1051,6 @@ fn a_saved_window_size_is_kept_within_reasonable_bounds() {
+@@ -1032,7 +1083,6 @@ fn a_saved_window_size_is_kept_within_reasonable_bounds() {
  
  fn main() {
      native::tune_allocator();
@@ -581,10 +677,10 @@ index b27e52ec652895d627116816ab6950479095a6eb..03b99d69474a0dca86651870fd3e1b6c
 +}
 diff --git a/crates/rustify/src/profile.rs b/crates/rustify/src/profile.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e7a4956a42f42dac5f8b06ffb6e7b8da0b838160
+index 0000000000000000000000000000000000000000..ac59271fe4196fca96d8b049bdea97e8d37cb73f
 --- /dev/null
 +++ b/crates/rustify/src/profile.rs
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,138 @@
 +//! Only the first launch reads the two legacy profiles. Never modify either.
 +use super::{model::Extras, user_data, Preferences, Skin};
 +use serde::de::DeserializeOwned;
@@ -669,6 +765,31 @@ index 0000000000000000000000000000000000000000..e7a4956a42f42dac5f8b06ffb6e7b8da
 +        assert_eq!(next_skin(Some(Skin::Glass)), Skin::Apple);
 +        assert_eq!(next_skin(Some(Skin::Spotify)), Skin::Apple);
 +        assert_eq!(next_skin(Some(Skin::Apple)), Skin::Spotify);
++    }
++
++    #[test]
++    fn imports_classic_or_studio_on_its_own() {
++        for (suffix, skin) in [("", "Spotify"), ("-studio", "Apple")] {
++            let dir = std::env::temp_dir().join(format!("spotyrust-{}", uuid::Uuid::new_v4()));
++            fs::create_dir(&dir).unwrap();
++            let interface = dir.join(format!("interface{suffix}.json"));
++            let prefs = dir.join(format!("prefs{suffix}.json"));
++            let interface_data = json!({ "skin": skin }).to_string();
++            let prefs_data = br#"{"shuffle":true}"#;
++            fs::write(&interface, &interface_data).unwrap();
++            fs::write(&prefs, prefs_data).unwrap();
++
++            for _ in 0..2 {
++                migrate(&dir).unwrap();
++                let shared = read(&dir.join("interface-unified.json")).unwrap().unwrap();
++                assert_eq!(shared["skin"], skin);
++                let shared = read(&dir.join("prefs-unified.json")).unwrap().unwrap();
++                assert_eq!(shared["shuffle"], true);
++                assert_eq!(fs::read_to_string(&interface).unwrap(), interface_data);
++                assert_eq!(fs::read(&prefs).unwrap(), prefs_data);
++            }
++            fs::remove_dir_all(dir).unwrap();
++        }
 +    }
 +
 +    #[test]
@@ -1182,6 +1303,42 @@ index 1174151b7384e9cfd4a9ee4a5ad227265f5d2704..7bd4c6ba67480dc30bfb054313158d9a
          let place = |at: usize| at as f32 / 10.;
          assert!((progress(&w, 400, place) - 0.2).abs() < 1e-3);
          assert!((progress(&w, 900, place) - 0.7).abs() < 1e-3);
+diff --git a/crates/rustify/src/themes.rs b/crates/rustify/src/themes.rs
+index 51a7d59481a5e7f0b3ae4d4871ca82b58cfaf794..f936d70ff8e7c6c9315b4b3aba0e18903c72dd5c 100644
+--- a/crates/rustify/src/themes.rs
++++ b/crates/rustify/src/themes.rs
+@@ -164,7 +164,7 @@ impl Theme {
+     }
+     /// Whether this version of Rustify has all it needs. A preview counts as the version it leads to.
+     fn fits(&self) -> bool {
+-        let current = updater::CURRENT_VERSION.split('-').next().unwrap_or("");
++        let current = rustify_core::UPSTREAM_VERSION.split('-').next().unwrap_or("");
+         self.needs.is_empty() || !updater::version_newer(&self.needs, current)
+     }
+     /// Pairs of `colors` that are hard to tell apart, with their contrast and what it should be.
+@@ -1823,7 +1823,7 @@ mod tests {
+     #[test]
+     fn a_theme_says_what_it_needs() {
+         let of = |needs: &str| Theme { needs: needs.into(), ..Default::default() }.fits();
+-        let current = updater::CURRENT_VERSION.split('-').next().unwrap();
+-        assert!(of("") && of("0.1.0") && of(current) && !of("99.0.0"));
++        let current = rustify_core::UPSTREAM_VERSION.split('-').next().unwrap();
++        assert!(of("") && of("0.1.0") && of(current) && !of("3.3.0"));
+     }
+ }
+diff --git a/crates/rustify/src/updater.rs b/crates/rustify/src/updater.rs
+index 5b087091c7bb8ef61c8af6ad6c4736c3387935df..81e1eca0435b417d0d020adad1982680070df8ca 100644
+--- a/crates/rustify/src/updater.rs
++++ b/crates/rustify/src/updater.rs
+@@ -1576,7 +1576,7 @@ mod tests {
+         assert!(!pending_news(&dir, CURRENT_VERSION));
+         fs::remove_dir_all(dir).unwrap();
+         assert!(include_str!("../../../RELEASE_NOTES.md")
+-            .starts_with(&format!("# Rustify {CURRENT_VERSION}")));
++            .starts_with(&format!("# spotyrust {CURRENT_VERSION}")));
+         assert!((1..=3).contains(&highlights().count()));
+     }
+ 
 diff --git a/crates/rustify/src/verse.rs b/crates/rustify/src/verse.rs
 index bfa8bdda4fb4de1d906c0117121bc1db161dfd88..8d7cd4629d9d9385d1ed4fd35dbe9f89bfaac2db 100644
 --- a/crates/rustify/src/verse.rs
